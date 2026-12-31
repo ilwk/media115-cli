@@ -56,6 +56,7 @@ Agent 可按自然语言完成搜索、识别、转存、整理、生成 STRM �
 ## 文档
 
 - [使用指南](docs/usage.md)：配置、导入已有媒体、分享转存、播放与刷新。
+- [部署指南](docs/deployment.md)：systemd 与 NixOS 原生播放服务。
 - [开发指南](docs/development.md)：Provider 架构、测试及跨平台构建。
 
 ## 开发状态

@@ -1,0 +1,18 @@
+[Unit]
+Description=strm-go playback redirect service
+After=network.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/strm serve --listen 127.0.0.1:8091
+EnvironmentFile=/etc/strm/serve.env
+Restart=on-failure
+RestartSec=3s
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

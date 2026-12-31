@@ -50,6 +50,8 @@ jobs:
           mkdir -p dist
           go build -trimpath -ldflags='-s -w' -o dist/${{ matrix.executable }} ./cmd/strm
           cp -r skills docs dist/
+          mkdir -p dist/deploy
+          cp -r deploy/systemd dist/deploy/
           cp README.md .env.example dist/
       - uses: actions/upload-artifact@v4
         with:

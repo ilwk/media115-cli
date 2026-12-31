@@ -28,7 +28,7 @@ Cookie 和 access token 均需使用者自行合法配置，严禁提交进 Git�
 strm serve --listen 127.0.0.1:8091
 ```
 
-另一个终端由 Agent 或用户调用 CLI。搜索可选，只用于有权访问的资料；不安装新的盘搜服务。
+常驻时可参照[部署指南](deployment.md)由 systemd 或 NixOS 管理。另一个终端由 Agent 或用户调用 CLI。搜索可选，只用于有权访问的资料；不安装新的盘搜服务。
 
 ```sh
 strm identify --query 'Example' --source tmdb
