@@ -67,6 +67,12 @@ Agent 可按自然语言完成搜索、识别、转存、整理、生成 STRM �
 - [OpenStrm](https://github.com/indown/OpenStrm)
 - [SmartStrm](https://github.com/Cp0204/SmartStrm)
 - [巡影](https://github.com/fancydirty/mediary-scout)
+- [MoviePilot](https://github.com/jxxghp/MoviePilot)
+- [OpenList](https://github.com/OpenListTeam/OpenList)
+- [rclone](https://github.com/rclone/rclone)
+- [Auto_Symlink](https://github.com/shenxianmq/Auto_Symlink)
+- [go-emby2openlist](https://github.com/AmbitiousJun/go-emby2openlist)
+- [embyExternalUrl](https://github.com/bpking1/embyExternalUrl)
 
 感谢这些项目的探索与实践。
 

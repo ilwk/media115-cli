@@ -12,6 +12,18 @@
 
 项目灵感见 [README](../README.md#项目灵感)。115 分享接口参考 OpenStrm [v2.35.1 client.ts](https://github.com/indown/OpenStrm/blob/v2.35.1/apps/backend/src/services/cloud-115/client.ts)，Open API 接口参考 [115 SDK](https://github.com/OpenListTeam/115-sdk-go)。没有复制其实现。
 
+## 设计参考
+
+| 参考项目 | 值得借鉴的设计 |
+| --- | --- |
+| [MoviePilot](https://github.com/jxxghp/MoviePilot) | 媒体识别、整理、刮削与媒体库刷新之间的工作流；用独立接口组合能力，而不是加入完整后台。 |
+| [OpenList](https://github.com/OpenListTeam/OpenList)、[rclone](https://rclone.org/docs/) | 统一存储 Provider，避免让网盘厂商的接口渗入媒体逻辑；配置一次、按需执行，对写操作提供预览。 |
+| [Auto_Symlink](https://github.com/shenxianmq/Auto_Symlink) | 媒体索引与原始文件分离，关注增量同步、元数据和孤立链接处理。后续若实现清理，应保留预览。 |
+| [go-emby2openlist](https://github.com/AmbitiousJun/go-emby2openlist)、[embyExternalUrl](https://github.com/bpking1/embyExternalUrl) | 302 与传统代理的边界、播放器兼容性和播放请求治理。当前项目只提供直链解析，不接管 Emby API。 |
+| [beets](https://beets.readthedocs.io/en/stable/reference/cli.html)、[FileBot](https://www.filebot.net/cli.html) | 面向任务的 CLI：常用流程与可组合的底层操作并存，识别不明确时停止而不是猜测。 |
+
+以上是设计和用法上的参考，并不表示本项目已经实现这些项目的全部功能或依赖这些项目。
+
 ## 本地开发和构建
 
 ```sh
