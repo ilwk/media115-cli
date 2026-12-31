@@ -17,3 +17,14 @@
 - [TgtoDrive](https://wiki.tgtodrive.top/)：115 STRM 及播放链路。
 
 第一版先验证已有媒体的入库、整理、生成 STRM 和直链闭环；暂未实现功能。
+
+## 初始实现
+
+使用 Go 标准库，无 Node/数据库依赖。`internal/drive.Provider` 隔离网盘读写及取址；当前适配 115 Open API，通过用户自行配置的 `MEDIA115_TOKEN` 授权。TMDB 使用 `TMDB_TOKEN`；现有盘搜交给 Skill 复用，不内置搜索源。`MEDIA115_PLAY_SECRET` 为至少 32 字符的稳定随机密钥，保护 STRM 播放地址；只在服务上下文配置，不入库。CLI 默认不常驻，`serve` 是独立播放入口。
+
+```sh
+go build -o bin/media115 ./cmd/media115
+bin/media115 --help
+```
+
+第一阶段：已有 115 作品目录 → TMDB 匹配 → 自动分类、季集计划 → 本地 STRM/NFO → 已有媒体服务器刷新。默认不移动或删除网盘原件；`apply --plan FILE --confirm` 在重新验证源文件后按配置的类型根目录批量移动，保留原文件名，全程不覆盖或删除文件。类型根目录配置为 `MEDIA115_ROOT_MOVIES`、`MEDIA115_ROOT_TV`、`MEDIA115_ROOT_ANIME`。分享转存和真实账号联调仍待完成。
