@@ -59,6 +59,17 @@ Agent 可按自然语言完成搜索、识别、转存、整理、生成 STRM �
 - [部署指南](docs/deployment.md)：systemd 与 NixOS 原生播放服务。
 - [开发指南](docs/development.md)：Provider 架构、测试及跨平台构建。
 
+## 项目灵感
+
+本项目受到以下项目的启发（排名不分先后）：
+
+- [TgtoDrive](https://github.com/walkingddd/TgtoDrive)
+- [OpenStrm](https://github.com/indown/OpenStrm)
+- [SmartStrm](https://github.com/Cp0204/SmartStrm)
+- [巡影](https://github.com/fancydirty/mediary-scout)
+
+感谢这些项目的探索与实践。
+
 ## 开发状态
 
 当前为早期版本。核心流程已通过模拟接口测试，Linux / Windows x64 编译通过；真实 115、PanSou、TMDB、Emby/Jellyfin 尚未完成联调。暂不支持自动续期、字幕同步、非明确季集编号、全库增量监听、订阅追更或音乐管理。

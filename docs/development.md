@@ -10,7 +10,7 @@
 - `internal/library`：分类、季集命名、只读计划、批量移动/转存、STRM/NFO、签名播放。
 - `cmd/strm`：组装上述 Provider、独立 JSON 命令；`serve` 是唯一常驻进程。
 
-整体参考 [OpenStrm](https://github.com/indown/OpenStrm) 和 [巡影](https://github.com/fancydirty/mediary-scout) 的使用流程；115 分享接口参考 OpenStrm [v2.35.1 client.ts](https://github.com/indown/OpenStrm/blob/v2.35.1/apps/backend/src/services/cloud-115/client.ts)，Open API 接口参考 [115 SDK](https://github.com/OpenListTeam/115-sdk-go)。没有复制其实现。
+项目灵感见 [README](../README.md#项目灵感)。115 分享接口参考 OpenStrm [v2.35.1 client.ts](https://github.com/indown/OpenStrm/blob/v2.35.1/apps/backend/src/services/cloud-115/client.ts)，Open API 接口参考 [115 SDK](https://github.com/OpenListTeam/115-sdk-go)。没有复制其实现。
 
 ## 本地开发和构建
 
