@@ -53,6 +53,17 @@ strm --help
 
 Agent 可按自然语言完成搜索、识别、转存、整理、生成 STRM 和媒体库刷新。其他 CLI 命令按需运行，完成后即退出。
 
+## 常用命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `strm search "片名"` | 搜索候选 |
+| `strm import` | 按已识别的作品预览、确认入库 |
+| `strm sync PLAN` | 生成 STRM、NFO、海报，可自动刷新媒体库 |
+| `strm serve` | 运行播放跳转服务 |
+
+详细参数见 `strm <command> --help`，进阶命令见 `strm help --all`。
+
 ## 文档
 
 - [使用指南](docs/usage.md)：配置、导入已有媒体、分享转存、播放与刷新。

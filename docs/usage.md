@@ -14,7 +14,9 @@ Go 1.25，标准库实现，无额外运行时。构建或下载对应平台的 
 | `PANSOU_URL`、`PANSOU_TOKEN` | 已配置的搜索服务地址与可选 bearer token |
 | `STRM_GO_115_ROOT_MOVIES` / `STRM_GO_115_ROOT_TV` / `STRM_GO_115_ROOT_ANIME` | 已存在的目标分类目录 ID（非 0），从 TMDB 类型自动选择 |
 | `STRM_GO_PLAY_SECRET` | 至少 32 字符的随机稳定密钥；生成 STRM 和 serve 必须一致 |
-| `MEDIA_SERVER_TOKEN` | Emby/Jellyfin API key |
+| `STRM_GO_LIBRARY_DIR` | 本地 STRM、NFO、海报输出根目录 |
+| `STRM_GO_PLAY_URL` | Emby/Jellyfin 可访问的播放服务地址 |
+| `MEDIA_SERVER_URL`、`MEDIA_SERVER_TOKEN` | 可选的 Emby/Jellyfin API 地址与密钥；配置后 sync 自动刷新 |
 
 Cookie 和 access token 均需使用者自行合法配置，严禁提交进 Git。两个 115 凭据必须对应同一账号，且都能访问目标目录。Agent 需在安装 CLI 的机器上运行命令。`serve` 默认监听本机 `127.0.0.1:8091`，若 Emby/Jellyfin 在别的容器或机器，按实际可信网络配置监听和反向代理；不应向公网裸露。HMAC 播放链接相当于访问凭证，只向授权播放器提供，密钥轮换后需要重新生成 STRM。
 
@@ -22,37 +24,58 @@ Cookie 和 access token 均需使用者自行合法配置，严禁提交进 Git�
 
 ## 使用流程
 
-先启动播放服务，示例端口根据你的内网调整：
+启动播放服务：
 
 ```sh
-strm serve --listen 127.0.0.1:8091
+strm serve
 ```
 
-常驻时可参照[部署指南](deployment.md)由 systemd 或 NixOS 管理。另一个终端由 Agent 或用户调用 CLI。搜索可选，只用于有权访问的资料；不安装新的盘搜服务。
+常驻时可参照[部署指南](deployment.md)由 systemd 或 NixOS 管理。CLI 可在另一终端或由 Agent 按需调用。
+
+### 搜索与识别
 
 ```sh
-strm identify --query 'Example' --source tmdb
-strm search --query 'Example' --source pansou --provider 115
+strm search 'Example'
+strm identify 'Example'
 ```
 
-**导入已有网盘目录**（示例 ID 都是假数据；Linux shell，Windows PowerShell 7 可用相同命令，或 `Out-File -Encoding utf8NoBOM` 确保 JSON 文件采用无 BOM UTF-8）：
+搜索可选，使用已配置的盘搜服务查找有权访问的候选资源。识别通过 TMDB 确定作品类型和 ID，供后续入库；如有多个候选，请先确认正确作品。
+
+### 导入已有网盘目录
 
 ```sh
-strm plan --folder 123 --type tv --source tmdb --id 456 > owned-plan.json
-# 核对预览后，已授权移动时才执行；否则略过 apply
-strm apply --plan owned-plan.json --confirm
-strm sync --plan owned-plan.json --output /path/to/media --base http://127.0.0.1:8091
-strm refresh --url http://127.0.0.1:8096
+strm import --work tv:456 123 > plan.json
+# 审阅计划后，只有已获得移动授权才执行：
+strm import --confirm plan.json > owned-plan.json
+strm sync owned-plan.json
 ```
 
-**转存有权访问的分享**：私下准备 JSON 文件 `share.json`，含 `url`、可选 `password`；不写入 Git 或日志。选择一个作品文件夹，先确认预览，再执行。
+这里 123 是选定的源文件夹 ID，456 是 TMDB ID，电影使用 `--work movie:456`。如只需本地 STRM 而不移动网盘文件，可跳过确认入库，直接运行 `strm sync plan.json`。
+
+### 转存有权访问的分享
+
+私下准备 JSON 文件 `share.json`，包含 `url` 和可选 `password`，不要将分享文件或计划写入 Git 或日志。先检查分享目录，选择一个明确的作品文件夹：
 
 ```sh
 strm share-list --share-file share.json --folder 0
-strm share-plan --share-file share.json --folder 123 --type tv --source tmdb --id 456 > share-plan.json
-strm receive --share-file share.json --plan share-plan.json --confirm > owned-plan.json
-strm sync --plan owned-plan.json --output /path/to/media --base http://127.0.0.1:8091
-strm refresh --url http://127.0.0.1:8096
+strm import --work tv:456 --share-file share.json 123 > share-plan.json
+# 审阅计划，确认已获授权后执行：
+strm import --confirm --share-file share.json share-plan.json > owned-plan.json
+strm sync owned-plan.json
 ```
 
-预览包含作品、类别、文件与季集，`receive` 直接分类转存，保留云端原始文件名（本地 STRM 标准化）。同名同 SHA1 且大小一致的文件复用；同名不同内容拒绝，不自动覆盖或删除。转存后重新列目标目录并使用本账户的实际文件 ID/提取码生成可播放计划。批量写接口失败时不自动重复提交。`share-plan` 不可直接生成 STRM；必须先接收、验证。首次使用建议在一个小型测试目录验证。对 STRM 的文件名/路径变更与删除暂不自动追踪。
+只有已确认包含单部作品的分享才能选择根目录 ID 0。预览包含作品、类别、文件与季集，不移动、不转存；确认后直接转存到目标分类并保留网盘原始文件名。相同名称、SHA1 与大小的文件会复用；同名不同内容时停止，不覆盖或删除。转存后验证本账户拥有的文件 ID 与提取码，再生成可播放计划。批量写接口失败时不自动重复提交。
+
+`sync` 创建 STRM、NFO 和海报，复用相同文件，不覆盖不同内容。如果设置了 `MEDIA_SERVER_URL` 与 `MEDIA_SERVER_TOKEN`，成功同步后自动请求媒体库刷新。需要跳过刷新时使用 `strm sync --no-refresh owned-plan.json`。
+
+示例 ID 均为假数据；输出计划使用不同文件名，避免覆盖尚未读取的计划。Linux shell 或 Windows PowerShell 7 可使用这些命令（若手动保存 JSON，确保 UTF-8 无 BOM）。实际使用前先验证小型测试目录。
+
+### 进阶命令
+
+```sh
+strm --help
+strm import --help
+strm help --all
+```
+
+底层操作 `identify`、`list`、`share-list`、`plan`、`share-plan`、`receive`、`apply`、`refresh` 仍可独立调用。选项放在位置参数之前；`sync` 的 `--output`、`--base` 可覆盖默认配置。CLI 标准输出为 JSON，错误写入标准错误，方便 Agent 和脚本组合。

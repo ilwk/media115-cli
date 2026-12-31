@@ -6,33 +6,46 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"github.com/ilwk/strm-go/internal/drive"
 	"github.com/ilwk/strm-go/internal/library"
 	"github.com/ilwk/strm-go/internal/metadata"
 	"github.com/ilwk/strm-go/internal/search"
 	"github.com/ilwk/strm-go/internal/tmdb"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 )
 
 const usage = `strm <command>
-  search --query NAME --source pansou --provider 115          query configured authorized index
-  identify --query NAME                       search TMDB
+
+  search TITLE              find authorized resource candidates
+  import [options]          preview or apply an import
+  sync PLAN                 generate STRM/NFO and refresh media server
+  serve                     run the playback redirect service
+
+Use strm <command> --help for options.
+Use strm help --all for advanced commands.
+`
+
+const advancedUsage = `strm <command>
+  search TITLE [--query NAME]                query configured authorized index
+  import --work tv:ID --folder ID           preview owned import
+  import --work tv:ID --folder ID --share-file FILE  preview share import
+  import --confirm [--share-file FILE] PLAN  execute reviewed import
+  identify TITLE                             search metadata
   list --folder ID                            list authorized 115 directory
   plan --folder ID --type movie|tv --source tmdb --id ID  read-only library plan
   share-list --share-file FILE --folder ID   inspect authorized share
   share-plan --share-file FILE --folder ID --type movie|tv --id ID
   receive --share-file FILE --plan FILE --confirm   receive into final category
   apply --plan FILE --confirm                 organize authorized source files
-  sync --plan FILE --output DIR --base URL    create STRM and NFO from plan
+  sync [--output DIR] [--base URL] PLAN      create STRM/NFO; optional media refresh
   serve --listen 127.0.0.1:8091               authenticated playback redirect
   refresh --url URL                           request Emby/Jellyfin library refresh
 Environment: STRM_GO_115_TOKEN, STRM_GO_115_COOKIE, TMDB_TOKEN, STRM_GO_PLAY_SECRET, MEDIA_SERVER_TOKEN
-PANSOU_URL, PANSOU_TOKEN
+PANSOU_URL, PANSOU_TOKEN, STRM_GO_LIBRARY_DIR, STRM_GO_PLAY_URL, MEDIA_SERVER_URL
 Category roots: STRM_GO_115_ROOT_MOVIES, STRM_GO_115_ROOT_TV, STRM_GO_115_ROOT_ANIME
 `
 
@@ -47,18 +60,35 @@ func flags(name string) *flag.FlagSet {
 	return f
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
-		fmt.Fprint(out, usage)
-		return nil
-	}
-	f := flags(args[0])
 	p115 := drive.New115(os.Getenv("STRM_GO_115_TOKEN"))
 	p115.ShareCookie = os.Getenv("STRM_GO_115_COOKIE")
 	drives := map[string]drive.Provider{"115": p115}
 	metas := map[string]metadata.Provider{"tmdb": tmdb.New(os.Getenv("TMDB_TOKEN"))}
 	searches := map[string]search.Provider{"pansou": search.NewPanSou(os.Getenv("PANSOU_URL"), os.Getenv("PANSOU_TOKEN"))}
+	return runWithProviders(ctx, args, out, drives, metas, searches)
+}
+
+func runWithProviders(ctx context.Context, args []string, out io.Writer, drives map[string]drive.Provider, metas map[string]metadata.Provider, searches map[string]search.Provider) error {
+	if len(args) == 0 || args[0] == "--help" {
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	if args[0] == "help" {
+		if len(args) == 2 && args[1] == "--all" {
+			fmt.Fprint(out, advancedUsage)
+			return nil
+		}
+		if len(args) == 2 {
+			return runWithProviders(ctx, []string{args[1], "--help"}, out, drives, metas, searches)
+		}
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	f := flags(args[0])
 	secret := os.Getenv("STRM_GO_PLAY_SECRET")
 	switch args[0] {
+	case "import":
+		return runImport(ctx, f, args[1:], out, drives, metas)
 	case "search":
 		q := f.String("query", "", "keyword")
 		provider := f.String("provider", "115", "drive kind")
@@ -66,11 +96,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
+		title, e := positional(f, *q, "title")
+		if e != nil {
+			return e
+		}
 		s, ok := searches[*source]
 		if !ok {
 			return errors.New("unknown search provider")
 		}
-		result, e := s.Search(ctx, search.Query{Keyword: *q, Provider: *provider})
+		result, e := s.Search(ctx, search.Query{Keyword: title, Provider: *provider})
 		if e != nil {
 			return e
 		}
@@ -81,14 +115,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
-		if strings.TrimSpace(*q) == "" {
-			return errors.New("query required")
+		title, e := positional(f, *q, "title")
+		if e != nil {
+			return e
 		}
 		m, ok := metas[*source]
 		if !ok {
 			return errors.New("unknown metadata provider")
 		}
-		v, e := m.Search(ctx, *q)
+		v, e := m.Search(ctx, title)
 		if e != nil {
 			return e
 		}
@@ -121,36 +156,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
-		if *id == "" || *id == "0" {
-			return errors.New("select one work folder, not whole drive")
-		}
-		m, ok := metas[*source]
-		if !ok {
-			return errors.New("unknown metadata provider")
-		}
-		d, ok := drives[*driveName]
-		if !ok {
-			return errors.New("unknown drive provider")
-		}
 		if *metadataID == "" && *tid > 0 && *source == "tmdb" {
 			*metadataID = strconv.Itoa(*tid)
 		}
-		if *metadataID == "" {
-			return errors.New("metadata id required")
-		}
-		w, e := m.Details(ctx, *kind, *metadataID)
+		p, e := previewImport(ctx, drives, metas, *driveName, *source, *id, *kind, *metadataID, "")
 		if e != nil {
 			return e
 		}
-		v, e := library.Scan(ctx, d, *id)
-		if e != nil {
-			return e
-		}
-		p, e := library.PlanWork(w, *id, v)
-		if e != nil {
-			return e
-		}
-		p.Drive = *driveName
 		return output(out, p)
 	case "share-list", "share-plan":
 		shareFile := f.String("share-file", "", "authorized share JSON file")
@@ -162,6 +174,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
+		if *shareFile == "" {
+			return errors.New("share-file required")
+		}
+		if args[0] == "share-plan" {
+			p, e := previewImport(ctx, drives, metas, *driveName, *source, *folder, *kind, *workID, *shareFile)
+			if e != nil {
+				return e
+			}
+			return output(out, p)
+		}
 		ref, e := readShare(*shareFile)
 		if e != nil {
 			return e
@@ -174,31 +196,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if !ok {
 			return errors.New("drive has no share capability")
 		}
-		if args[0] == "share-list" {
-			v, e := sp.ListShare(ctx, ref, *folder)
-			if e != nil {
-				return e
-			}
-			return output(out, v)
-		}
-		m, ok := metas[*source]
-		if !ok {
-			return errors.New("unknown metadata provider")
-		}
-		w, e := m.Details(ctx, *kind, *workID)
+		v, e := sp.ListShare(ctx, ref, *folder)
 		if e != nil {
 			return e
 		}
-		files, e := library.ScanShare(ctx, sp, ref, *folder)
-		if e != nil {
-			return e
-		}
-		p, e := library.PlanShare(w, *folder, files)
-		if e != nil {
-			return e
-		}
-		p.Drive = *driveName
-		return output(out, p)
+		return output(out, v)
 	case "receive":
 		shareFile := f.String("share-file", "", "authorized share JSON file")
 		path := f.String("plan", "", "share plan JSON file")
@@ -209,28 +211,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if !*confirm || *path == "" {
 			return errors.New("plan and explicit --confirm required")
 		}
-		ref, e := readShare(*shareFile)
+		p, e := readPlan(*path)
 		if e != nil {
 			return e
 		}
-		b, e := os.ReadFile(*path)
-		if e != nil {
-			return e
+		if p.SourceKind != "share" {
+			return errors.New("a share plan is required")
 		}
-		var p library.Plan
-		if e = json.Unmarshal(b, &p); e != nil {
-			return e
-		}
-		d, ok := drives[p.Drive]
-		if !ok {
-			return errors.New("unknown drive provider")
-		}
-		sp, ok := d.(drive.ShareProvider)
-		if !ok {
-			return errors.New("drive has no share capability")
-		}
-		root := os.Getenv("STRM_GO_" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
-		result, e := library.Receive(ctx, d, sp, ref, p, root)
+		result, e := executeImport(ctx, drives, p, *shareFile)
 		if e != nil {
 			return e
 		}
@@ -244,93 +232,36 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if !*confirm || *path == "" {
 			return errors.New("plan and explicit --confirm required")
 		}
-		b, e := os.ReadFile(*path)
+		p, e := readPlan(*path)
 		if e != nil {
 			return e
 		}
-		var p library.Plan
-		if e = json.Unmarshal(b, &p); e != nil {
-			return e
+		if p.SourceKind == "share" || p.SourceKind == "received" {
+			return errors.New("use receive for a share; received files are already organized")
 		}
-		d, ok := drives[p.Drive]
-		if !ok {
-			return errors.New("unknown plan drive provider; regenerate plan")
-		}
-		root := os.Getenv("STRM_GO_" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
-		if e = library.Apply(ctx, d, p, root); e != nil {
+		if _, e = executeImport(ctx, drives, p, ""); e != nil {
 			return e
 		}
 		return output(out, map[string]any{"status": "moved and verified", "count": len(p.Items)})
 	case "sync":
-		path := f.String("plan", "", "plan JSON file")
-		dir := f.String("output", "", "STRM output directory")
-		base := f.String("base", "", "reachable playback URL")
-		if e := f.Parse(args[1:]); e != nil {
-			return e
-		}
-		if *path == "" || *dir == "" || *base == "" {
-			return errors.New("plan, output and base required")
-		}
-		b, e := os.ReadFile(*path)
-		if e != nil {
-			return e
-		}
-		var p library.Plan
-		if e = json.Unmarshal(b, &p); e != nil {
-			return e
-		}
-		if _, ok := drives[p.Drive]; !ok {
-			return errors.New("unknown plan drive provider; regenerate plan")
-		}
-		if e = library.WriteSTRM(*dir, p, *base, secret, p.Drive); e != nil {
-			return e
-		}
-		if p.Work.Poster != "" {
-			m, ok := metas[p.Work.Source]
-			if !ok {
-				return errors.New("unknown metadata provider")
-			}
-			poster, e := m.PosterImage(ctx, p.Work.Poster)
-			if e != nil {
-				return fmt.Errorf("STRM/NFO written; poster failed: %w", e)
-			}
-			if e = library.WritePoster(*dir, p, poster); e != nil {
-				return e
-			}
-		}
-		return output(out, map[string]any{"status": "synced", "count": len(p.Items)})
+		return runSync(ctx, f, args[1:], out, drives, metas, secret)
 	case "serve":
 		listen := f.String("listen", "127.0.0.1:8091", "bind address")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
-		if len(secret) < 32 || p115.Token == "" {
+		if len(secret) < 32 || os.Getenv("STRM_GO_115_TOKEN") == "" {
 			return errors.New("STRM_GO_115_TOKEN and STRM_GO_PLAY_SECRET (32+ characters) required")
 		}
 		s := &http.Server{Addr: *listen, Handler: library.Handler(drives, secret), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 		return s.ListenAndServe()
 	case "refresh":
-		base := f.String("url", "", "Emby/Jellyfin server base URL")
+		base := f.String("url", os.Getenv("MEDIA_SERVER_URL"), "Emby/Jellyfin server base URL")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
-		token := os.Getenv("MEDIA_SERVER_TOKEN")
-		if token == "" || !strings.HasPrefix(*base, "http") {
-			return errors.New("server URL and MEDIA_SERVER_TOKEN required")
-		}
-		r, e := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(*base, "/")+"/Library/Refresh", nil)
-		if e != nil {
+		if e := refreshMedia(ctx, *base, os.Getenv("MEDIA_SERVER_TOKEN")); e != nil {
 			return e
-		}
-		r.Header.Set("X-Emby-Token", token)
-		c := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		resp, e := c.Do(r)
-		if e != nil {
-			return e
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return fmt.Errorf("media refresh HTTP %d", resp.StatusCode)
 		}
 		return output(out, map[string]string{"status": "refresh requested"})
 	default:
@@ -339,6 +270,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 }
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
