@@ -121,3 +121,17 @@ func TestApplyRejectsChangedPlanBeforeDirectories(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyRejectsDestinationInsideSource(t *testing.T) {
+	w := metadata.Work{Source: "tmdb", ID: "5", Type: "movie", Title: "Example", Year: "2020"}
+	file := drive.Entry{ID: "file", Name: "Example.mkv", PlayID: "pick", ParentID: "source"}
+	p, err := PlanWork(w, "source", []drive.Entry{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Drive = "115"
+	d := &mutableDrive{entries: map[string][]drive.Entry{"source": {file, {ID: "child", Name: "target", Directory: true, ParentID: "source"}}}}
+	if err = Apply(context.Background(), d, p, "child"); err == nil || d.moves+d.dirs != 0 {
+		t.Fatalf("nested destination accepted: %v", err)
+	}
+}

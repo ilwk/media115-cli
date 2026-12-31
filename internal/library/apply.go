@@ -29,7 +29,12 @@ func Apply(ctx context.Context, d drive.Provider, p Plan, root string) error {
 	if root == "" || root == "0" || p.SourceID == root {
 		return errors.New("select a work folder separate from the destination")
 	}
-	files, err := Scan(ctx, d, p.SourceID)
+	files, err := scan(ctx, p.SourceID, func(ctx context.Context, id string) ([]drive.Entry, error) {
+		if id == root {
+			return nil, errors.New("destination root is inside source; choose a separate directory")
+		}
+		return d.List(ctx, id)
+	})
 	if err != nil {
 		return err
 	}
