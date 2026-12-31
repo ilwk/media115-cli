@@ -15,7 +15,7 @@ func Test115ShareEndpoints(t *testing.T) {
 			t.Error("missing share auth")
 		}
 		if r.Header.Get("Authorization") != "" {
-			t.Error("leaked Open API token")
+			t.Error("unexpected bearer token")
 		}
 		switch r.URL.Path {
 		case "/share/snap":
@@ -36,9 +36,8 @@ func Test115ShareEndpoints(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	p := New115("open-test")
-	p.ShareCookie = "fixture=sample"
-	p.ShareBase = server.URL
+	p := New115("fixture=sample")
+	p.WebBase = server.URL
 	ref := ShareRef{URL: "https://115.com/s/sample", Password: "pass"}
 	entries, e := p.ListShare(context.Background(), ref, "0")
 	if e != nil || len(entries) != 2 || entries[0].ID != "9007199254740993" || entries[0].Size != 100 || !entries[1].Directory {
@@ -52,7 +51,7 @@ func Test115ShareEndpoints(t *testing.T) {
 	}
 }
 func TestShareRejectsInvalidAuth(t *testing.T) {
-	p := New115("test")
+	p := New115("")
 	if _, e := p.ListShare(context.Background(), ShareRef{URL: "https://115.com/s/sample"}, "0"); e == nil {
 		t.Fatal("missing cookie accepted")
 	}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -43,55 +41,6 @@ func parseShare(ref ShareRef) (string, string, error) {
 	return id[0], pass, nil
 }
 
-type shareResponse struct {
-	State bool            `json:"state"`
-	Errno int             `json:"errno"`
-	Data  json.RawMessage `json:"data"`
-}
-
-func (p *Open115) shareCall(ctx context.Context, method, path string, v url.Values) (shareResponse, error) {
-	var out shareResponse
-	if p.ShareCookie == "" {
-		return out, errors.New("STRM_GO_115_COOKIE is required for the 115 share adapter")
-	}
-	if e := p.wait(ctx); e != nil {
-		return out, e
-	}
-	endpoint := p.ShareBase + path
-	var body io.Reader
-	if method == http.MethodGet {
-		endpoint += "?" + v.Encode()
-	} else {
-		body = strings.NewReader(v.Encode())
-	}
-	r, e := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if e != nil {
-		return out, errors.New("invalid 115 share request")
-	}
-	r.Header.Set("Cookie", p.ShareCookie)
-	r.Header.Set("Referer", "https://115.com/")
-	r.Header.Set("Accept", "application/json")
-	r.Header.Set("User-Agent", "strm-go/0.1")
-	if method == http.MethodPost {
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	resp, e := p.Client.Do(r)
-	if e != nil {
-		return out, errors.New("115 share request failed; check connection")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return out, fmt.Errorf("115 share HTTP %d", resp.StatusCode)
-	}
-	if e = json.NewDecoder(io.LimitReader(resp.Body, 24<<20)).Decode(&out); e != nil {
-		return out, errors.New("invalid 115 share response")
-	}
-	if !out.State || out.Errno != 0 {
-		return out, fmt.Errorf("115 share rejected request (code %d)", out.Errno)
-	}
-	return out, nil
-}
-
 // flexible ID decodes decimal strings and JSON numbers without float conversion.
 type flex string
 
@@ -110,7 +59,7 @@ func (f *flex) UnmarshalJSON(b []byte) error {
 	*f = flex(string(b))
 	return nil
 }
-func (p *Open115) ListShare(ctx context.Context, ref ShareRef, folder string) ([]Entry, error) {
+func (p *Cookie115) ListShare(ctx context.Context, ref ShareRef, folder string) ([]Entry, error) {
 	code, pass, e := parseShare(ref)
 	if e != nil {
 		return nil, e
@@ -121,7 +70,7 @@ func (p *Open115) ListShare(ctx context.Context, ref ShareRef, folder string) ([
 	out := []Entry{}
 	seen := map[string]bool{}
 	for offset := 0; ; {
-		r, e := p.shareCall(ctx, http.MethodGet, "/share/snap", url.Values{"share_code": {code}, "receive_code": {pass}, "cid": {folder}, "limit": {"100"}, "offset": {strconv.Itoa(offset)}})
+		r, e := p.call(ctx, http.MethodGet, p.WebBase, "/share/snap", url.Values{"share_code": {code}, "receive_code": {pass}, "cid": {folder}, "limit": {"100"}, "offset": {strconv.Itoa(offset)}}, "")
 		if e != nil {
 			return nil, e
 		}
@@ -165,7 +114,7 @@ func (p *Open115) ListShare(ctx context.Context, ref ShareRef, folder string) ([
 		}
 	}
 }
-func (p *Open115) ReceiveShare(ctx context.Context, ref ShareRef, ids []string, dest string) error {
+func (p *Cookie115) ReceiveShare(ctx context.Context, ref ShareRef, ids []string, dest string) error {
 	code, pass, e := parseShare(ref)
 	if e != nil {
 		return e
@@ -180,7 +129,7 @@ func (p *Open115) ReceiveShare(ctx context.Context, ref ShareRef, ids []string, 
 	}
 	for len(ids) > 0 {
 		n := min(50, len(ids))
-		_, e = p.shareCall(ctx, http.MethodPost, "/share/receive", url.Values{"share_code": {code}, "receive_code": {pass}, "file_id": {strings.Join(ids[:n], ",")}, "cid": {dest}})
+		_, e = p.call(ctx, http.MethodPost, p.WebBase, "/share/receive", url.Values{"share_code": {code}, "receive_code": {pass}, "file_id": {strings.Join(ids[:n], ",")}, "cid": {dest}}, "")
 		if e != nil {
 			return e
 		}
@@ -189,4 +138,4 @@ func (p *Open115) ReceiveShare(ctx context.Context, ref ShareRef, ids []string, 
 	return nil
 }
 
-var _ ShareProvider = (*Open115)(nil)
+var _ ShareProvider = (*Cookie115)(nil)

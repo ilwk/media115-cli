@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"github.com/ilwk/strm-go/internal/metadata"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -146,4 +146,4 @@ func (c *Client) PosterImage(ctx context.Context, path string) ([]byte, error) {
 	return b, nil
 }
 
-var _ metadata.Provider = (*Client)(nil)
+var _ metadata.VideoProvider = (*Client)(nil)

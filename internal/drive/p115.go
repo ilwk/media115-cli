@@ -14,38 +14,41 @@ import (
 	"time"
 )
 
-// Open115 uses the 115 Open API and a locally supplied bearer token. It never logs credentials.
-type Open115 struct {
-	Token       string
-	ShareCookie string
-	ShareBase   string
-	Base        string
-	Client      *http.Client
-	mu          sync.Mutex
-	next        time.Time
+// Cookie115 uses the user's own App session for all 115 operations.
+// Requests are paced, never automatically reissued after a write failure,
+// and credentials are never sent in a URL or to a redirect target.
+type Cookie115 struct {
+	Cookie       string
+	WebBase      string
+	DownloadBase string
+	Client       *http.Client
+	mu           sync.Mutex
+	next         time.Time
 }
 
-func New115(token string) *Open115 {
-	return &Open115{Token: token, Base: "https://proapi.115.com", ShareBase: "https://webapi.115.com", Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+func New115(cookie string) *Cookie115 {
+	return &Cookie115{Cookie: strings.TrimSpace(cookie), WebBase: "https://webapi.115.com", DownloadBase: "https://proapi.115.com", Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-type response struct {
-	State bool            `json:"state"`
-	Code  int64           `json:"code"`
-	Data  json.RawMessage `json:"data"`
-	Count int64           `json:"count"`
+type response115 struct {
+	State  bool            `json:"state"`
+	Errno  flex            `json:"errno"`
+	Code   flex            `json:"code"`
+	Data   json.RawMessage `json:"data"`
+	Count  flex            `json:"count"`
+	CID    flex            `json:"cid"`
+	FileID flex            `json:"file_id"`
 }
 
-func (p *Open115) call(ctx context.Context, method, path string, form url.Values, ua string) (response, error) {
-	var ret response
-	if p.Token == "" {
-		return ret, errors.New("STRM_GO_115_TOKEN is required")
+func (p *Cookie115) call(ctx context.Context, method, base, path string, form url.Values, ua string) (response115, error) {
+	var out response115
+	if p.Cookie == "" {
+		return out, errors.New("STRM_GO_115_COOKIE is required")
 	}
-	// Serialize starts to two requests/second; do not retry writes automatically.
-	if e := p.wait(ctx); e != nil {
-		return ret, e
+	if err := p.wait(ctx); err != nil {
+		return out, err
 	}
-	endpoint := p.Base + path
+	endpoint := base + path
 	var body io.Reader
 	if method == http.MethodGet {
 		endpoint += "?" + form.Encode()
@@ -54,116 +57,199 @@ func (p *Open115) call(ctx context.Context, method, path string, form url.Values
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return ret, err
+		return out, errors.New("invalid 115 request")
 	}
-	req.Header.Set("Authorization", "Bearer "+p.Token)
-	if ua != "" {
-		req.Header.Set("User-Agent", ua)
+	req.Header.Set("Cookie", p.Cookie)
+	req.Header.Set("Referer", "https://115.com/")
+	req.Header.Set("Accept", "application/json")
+	if ua == "" {
+		ua = "strm-go/0.1"
 	}
-	if method != http.MethodGet {
+	req.Header.Set("User-Agent", ua)
+	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	res, err := p.Client.Do(req)
+	resp, err := p.Client.Do(req)
 	if err != nil {
-		return ret, errors.New("115 HTTP request failed")
+		return out, errors.New("115 HTTP request failed")
 	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return ret, fmt.Errorf("115 HTTP %d", res.StatusCode)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return out, fmt.Errorf("115 HTTP %d; check session or retry later", resp.StatusCode)
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 32<<20)).Decode(&ret); err != nil {
-		return ret, err
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&out); err != nil {
+		return out, errors.New("invalid 115 response")
 	}
-	if !ret.State {
-		return ret, fmt.Errorf("115 API rejected request (code %d)", ret.Code)
+	if !out.State || out.Errno != "" && out.Errno != "0" {
+		code := out.Errno
+		if code == "" {
+			code = out.Code
+		}
+		if !numericID.MatchString(string(code)) {
+			code = "unknown"
+		}
+		return out, fmt.Errorf("115 API rejected request (code %s); check session or retry later", code)
 	}
-	return ret, nil
+	return out, nil
 }
-func (p *Open115) List(ctx context.Context, id string) ([]Entry, error) {
+
+// The cookie API uses fid for files, cid for directories; IDs can exceed
+// JavaScript-safe integer range. A mismatched echoed cid means the server
+// returned another folder (e.g. root after deletion), not the requested one.
+func (p *Cookie115) List(ctx context.Context, id string) ([]Entry, error) {
+	if !numericID.MatchString(id) {
+		return nil, errors.New("invalid folder ID")
+	}
 	out := []Entry{}
 	seen := map[string]bool{}
+	expectedTotal := -1
 	for offset := 0; ; {
-		r, e := p.call(ctx, http.MethodGet, "/open/ufile/files", url.Values{"cid": {id}, "limit": {"500"}, "offset": {strconv.Itoa(offset)}, "cur": {"1"}, "show_dir": {"1"}, "stdir": {"1"}}, "")
+		r, e := p.call(ctx, http.MethodGet, p.WebBase, "/files", url.Values{"cid": {id}, "aid": {"1"}, "limit": {"1000"}, "offset": {strconv.Itoa(offset)}, "show_dir": {"1"}, "cur": {"1"}, "format": {"json"}, "o": {"file_name"}, "asc": {"1"}}, "")
 		if e != nil {
 			return nil, e
 		}
+		if string(r.CID) != id && (id != "0" || r.CID != "") {
+			return nil, errors.New("115 returned a different directory; refusing fallback")
+		}
+		total, e := strconv.Atoi(string(r.Count))
+		if e != nil || total < 0 || (expectedTotal >= 0 && total != expectedTotal) {
+			return nil, errors.New("invalid 115 directory count")
+		}
+		expectedTotal = total
 		var rows []struct {
-			ID       string `json:"fid"`
-			Name     string `json:"fn"`
-			Parent   string `json:"pid"`
-			Category string `json:"fc"`
-			Pick     string `json:"pc"`
-			Size     int64  `json:"fs"`
-			SHA1     string `json:"sha1"`
+			FID  flex   `json:"fid"`
+			CID  flex   `json:"cid"`
+			Name string `json:"n"`
+			Pick string `json:"pc"`
+			SHA  string `json:"sha"`
+			Size flex   `json:"s"`
 		}
 		if e = json.Unmarshal(r.Data, &rows); e != nil {
-			return nil, e
+			return nil, errors.New("invalid 115 directory listing")
 		}
 		for _, v := range rows {
-			if v.ID == "" || seen[v.ID] {
+			dir := v.FID == ""
+			key := string(v.FID)
+			if dir {
+				key = string(v.CID)
+			}
+			if !numericID.MatchString(key) || key == "0" || seen[key] || v.Name == "" {
 				return nil, errors.New("invalid or repeated directory entry")
 			}
-			seen[v.ID] = true
-			out = append(out, Entry{ID: v.ID, Name: v.Name, ParentID: v.Parent, Directory: v.Category == "0", PlayID: v.Pick, Size: v.Size, SHA1: v.SHA1})
+			if !dir && v.CID != "" && string(v.CID) != id {
+				return nil, errors.New("115 listing contains a file outside requested directory")
+			}
+			seen[key] = true
+			size, _ := strconv.ParseInt(string(v.Size), 10, 64)
+			out = append(out, Entry{ID: key, Name: v.Name, ParentID: id, Directory: dir, PlayID: v.Pick, Size: size, SHA1: strings.ToLower(v.SHA)})
 		}
 		offset += len(rows)
-		if len(rows) == 0 || int64(offset) >= r.Count {
+		if offset > total {
+			return nil, errors.New("inconsistent 115 directory count")
+		}
+		if offset == total {
 			return out, nil
+		}
+		if len(rows) == 0 {
+			return nil, errors.New("incomplete 115 directory pagination")
 		}
 	}
 }
-func (p *Open115) MakeDir(ctx context.Context, parent, name string) (string, error) {
-	r, e := p.call(ctx, http.MethodPost, "/open/folder/add", url.Values{"pid": {parent}, "file_name": {name}}, "")
+
+func (p *Cookie115) MakeDir(ctx context.Context, parent, name string) (string, error) {
+	if !numericID.MatchString(parent) || parent == "0" || strings.TrimSpace(name) == "" {
+		return "", errors.New("valid parent and directory name required")
+	}
+	r, e := p.call(ctx, http.MethodPost, p.WebBase, "/files/add", url.Values{"pid": {parent}, "cname": {name}}, "")
 	if e != nil {
 		return "", e
 	}
-	var data struct {
-		ID string `json:"file_id"`
+	id := r.CID
+	if id == "" {
+		id = r.FileID
 	}
-	e = json.Unmarshal(r.Data, &data)
-	if e == nil && data.ID == "" {
-		e = errors.New("115 did not return directory ID")
+	if id == "" {
+		var data struct {
+			CID    flex `json:"cid"`
+			FileID flex `json:"file_id"`
+		}
+		if json.Unmarshal(r.Data, &data) == nil {
+			id = data.CID
+			if id == "" {
+				id = data.FileID
+			}
+		}
 	}
-	return data.ID, e
+	if !numericID.MatchString(string(id)) || id == "0" {
+		return "", errors.New("115 did not return directory ID")
+	}
+	return string(id), nil
 }
-func (p *Open115) Move(ctx context.Context, ids []string, to string) error {
+
+func (p *Cookie115) Move(ctx context.Context, ids []string, to string) error {
+	if !numericID.MatchString(to) || to == "0" || len(ids) == 0 {
+		return errors.New("explicit files and destination required")
+	}
+	for _, id := range ids {
+		if !numericID.MatchString(id) || id == "0" {
+			return errors.New("invalid file ID")
+		}
+	}
 	for len(ids) > 0 {
 		n := min(50, len(ids))
-		_, e := p.call(ctx, http.MethodPost, "/open/ufile/move", url.Values{"file_ids": {strings.Join(ids[:n], ",")}, "to_cid": {to}}, "")
-		if e != nil {
+		form := url.Values{"pid": {to}}
+		for i, id := range ids[:n] {
+			form.Set(fmt.Sprintf("fid[%d]", i), id)
+		}
+		if _, e := p.call(ctx, http.MethodPost, p.WebBase, "/files/move", form, ""); e != nil {
 			return e
 		}
 		ids = ids[n:]
 	}
 	return nil
 }
-func (p *Open115) Resolve(ctx context.Context, pick, ua string) (string, error) {
-	r, e := p.call(ctx, http.MethodPost, "/open/ufile/downurl", url.Values{"pick_code": {pick}}, ua)
+
+// Resolve uses the 115 playback download endpoint and the actual player's UA.
+// The encoded payload is the service's request format, not an authorization
+// mechanism; the user must supply a valid logged-in session.
+func (p *Cookie115) Resolve(ctx context.Context, pick, ua string) (string, error) {
+	if !shareToken.MatchString(pick) || len(pick) > 128 {
+		return "", errors.New("invalid 115 playback ID")
+	}
+	if strings.TrimSpace(ua) == "" {
+		return "", errors.New("115 playback requires the player User-Agent")
+	}
+	formData, _ := json.Marshal(map[string]string{"pick_code": pick})
+	r, e := p.call(ctx, http.MethodPost, p.DownloadBase, "/android/2.0/ufile/download", url.Values{"data": {encodeDownload115(formData)}}, ua)
 	if e != nil {
 		return "", e
 	}
-	var rows map[string]struct {
-		Pick string `json:"pick_code"`
-		URL  struct {
-			Text string `json:"url"`
-		} `json:"url"`
+	var encoded string
+	if e = json.Unmarshal(r.Data, &encoded); e != nil || encoded == "" {
+		return "", errors.New("115 returned no encoded playback response")
 	}
-	if e = json.Unmarshal(r.Data, &rows); e != nil {
+	decoded, e := decodeDownload115(encoded, make([]byte, 16))
+	if e != nil {
 		return "", e
 	}
-	for _, v := range rows {
-		if v.Pick != pick {
-			continue
-		}
-		u, e := url.Parse(v.URL.Text)
-		if e == nil && u.Scheme == "https" && u.Host != "" && u.User == nil {
-			return u.String(), nil
-		}
-	}
-	return "", errors.New("no matching HTTPS playback URL")
+	return parseDownload115(decoded)
 }
 
-func (p *Open115) wait(ctx context.Context) error {
+func parseDownload115(decoded []byte) (string, error) {
+	var result struct {
+		URL string `json:"url"`
+	}
+	if e := json.Unmarshal(decoded, &result); e != nil {
+		return "", errors.New("invalid 115 playback response")
+	}
+	u, e := url.Parse(result.URL)
+	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return "", errors.New("no matching HTTPS playback URL")
+	}
+	return u.String(), nil
+}
+
+func (p *Cookie115) wait(ctx context.Context) error {
 	p.mu.Lock()
 	wait := time.Until(p.next)
 	if wait < 0 {
@@ -178,3 +264,5 @@ func (p *Open115) wait(ctx context.Context) error {
 		return nil
 	}
 }
+
+var _ Provider = (*Cookie115)(nil)

@@ -30,7 +30,7 @@
 | 类型 | 当前实现 |
 | --- | --- |
 | 搜索 | PanSou（盘搜） |
-| 网盘 | 115 |
+| 网盘 | 115（Cookie，含分享转存）、光鸭（Open API，自有文件） |
 | 元数据 | TMDB |
 | 媒体库 | Emby / Jellyfin |
 
@@ -85,10 +85,10 @@ Agent 可按自然语言完成搜索、识别、转存、整理、生成 STRM �
 - [go-emby2openlist](https://github.com/AmbitiousJun/go-emby2openlist)
 - [embyExternalUrl](https://github.com/bpking1/embyExternalUrl)
 
-感谢这些项目的探索与实践。
+感谢这些项目的探索与实践。115 播放接口编码参考 OpenStrm，其许可及相关第三方声明见 [third-party](third-party/)。
 
 ## 开发状态
 
-当前为早期版本。核心流程已通过模拟接口测试，Linux / Windows x64 编译通过；真实 115、PanSou、TMDB、Emby/Jellyfin 尚未完成联调。暂不支持自动续期、字幕同步、非明确季集编号、全库增量监听、订阅追更或音乐管理。
+当前为早期版本。核心流程已通过模拟接口测试，Linux / Windows x64 编译通过；真实 115、光鸭、PanSou、TMDB、Emby/Jellyfin 尚未完成联调。光鸭暂不支持分享转存；暂不支持自动续期、字幕同步、非明确季集编号、全库增量监听、订阅追更或音乐管理。
 
 仅用于管理有权访问的媒体，不提供视频资源。

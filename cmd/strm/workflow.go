@@ -16,6 +16,7 @@ import (
 
 	"github.com/ilwk/strm-go/internal/drive"
 	"github.com/ilwk/strm-go/internal/library"
+	"github.com/ilwk/strm-go/internal/metadata"
 )
 
 func positional(f *flag.FlagSet, name string) (string, error) {
@@ -44,29 +45,29 @@ func readPlan(path string) (library.Plan, error) {
 	if err = p.Validate(); err != nil {
 		return p, err
 	}
-	if p.Drive != driveKind || p.Work.Source != metadataKind {
+	if p.Work.Source != metadataKind {
 		return p, errors.New("unknown plan provider; regenerate plan")
 	}
 	return p, nil
 }
 
-func (c cli) shareInput(path string) (drive.ShareProvider, drive.ShareRef, error) {
+func shareInput(d drive.Provider, path string) (drive.ShareProvider, drive.ShareRef, error) {
 	ref, err := readShare(path)
 	if err != nil {
 		return nil, ref, err
 	}
-	sp, ok := c.drive.(drive.ShareProvider)
+	sp, ok := d.(drive.ShareProvider)
 	if !ok {
 		return nil, ref, errors.New("drive has no share capability")
 	}
 	return sp, ref, nil
 }
 
-func (c cli) folderList(shareFile string) (func(context.Context, string) ([]drive.Entry, error), error) {
+func folderList(d drive.Provider, shareFile string) (func(context.Context, string) ([]drive.Entry, error), error) {
 	if shareFile == "" {
-		return c.drive.List, nil
+		return d.List, nil
 	}
-	sp, ref, err := c.shareInput(shareFile)
+	sp, ref, err := shareInput(d, shareFile)
 	if err != nil {
 		return nil, err
 	}
@@ -75,11 +76,12 @@ func (c cli) folderList(shareFile string) (func(context.Context, string) ([]driv
 
 // Preview and confirmation are deliberately separate operations.
 func (c cli) runImport(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer) error {
+	driveName := f.String("drive", "", "drive provider (default: STRM_GO_DEFAULT_DRIVE)")
 	work := f.String("work", "", "verified metadata type and ID, e.g. tv:123")
 	shareFile := f.String("share-file", "", "authorized share JSON file")
 	confirm := f.Bool("confirm", false, "apply a reviewed plan")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "Preview: strm import --work tv:ID [--share-file FILE] FOLDER_ID")
+		fmt.Fprintln(f.Output(), "Preview: strm import [--drive KIND] --work movie:ID|tv:ID [--share-file FILE] FOLDER_ID")
 		fmt.Fprintln(f.Output(), "Apply:   strm import --confirm [--share-file FILE] PLAN")
 		f.PrintDefaults()
 	}
@@ -87,8 +89,8 @@ func (c cli) runImport(ctx context.Context, f *flag.FlagSet, args []string, out 
 		return err
 	}
 	if *confirm {
-		if *work != "" {
-			return errors.New("apply a saved plan, not a new work")
+		if *work != "" || *driveName != "" {
+			return errors.New("apply a saved plan, not a new work or drive")
 		}
 		path, err := positional(f, "reviewed plan")
 		if err != nil {
@@ -112,17 +114,27 @@ func (c cli) runImport(ctx context.Context, f *flag.FlagSet, args []string, out 
 	if !ok || (kind != "movie" && kind != "tv") || strings.TrimSpace(workID) == "" {
 		return errors.New("verified --work movie:ID or tv:ID required")
 	}
-	p, err := c.previewImport(ctx, id, kind, workID, *shareFile)
+	p, err := c.previewImport(ctx, cmp.Or(*driveName, c.defaultDrive), id, kind, workID, *shareFile)
 	if err != nil {
 		return err
 	}
 	return output(out, p)
 }
 
-func (c cli) previewImport(ctx context.Context, id, kind, workID, shareFile string) (library.Plan, error) {
+func (c cli) previewImport(ctx context.Context, driveName, id, kind, workID, shareFile string) (library.Plan, error) {
 	var plan library.Plan
 	if id == "0" && shareFile == "" {
 		return plan, errors.New("select one work folder, not whole drive")
+	}
+	binding, err := c.binding(driveName)
+	if err != nil {
+		return plan, err
+	}
+	d := binding.provider
+	if shareFile != "" {
+		if _, ok := d.(drive.ShareProvider); !ok {
+			return plan, errors.New("drive has no share capability")
+		}
 	}
 	w, err := c.metadata.Details(ctx, kind, workID)
 	if err != nil {
@@ -132,7 +144,7 @@ func (c cli) previewImport(ctx context.Context, id, kind, workID, shareFile stri
 		return plan, errors.New("metadata does not match requested work")
 	}
 	if shareFile != "" {
-		sp, ref, err := c.shareInput(shareFile)
+		sp, ref, err := shareInput(d, shareFile)
 		if err != nil {
 			return plan, err
 		}
@@ -145,7 +157,7 @@ func (c cli) previewImport(ctx context.Context, id, kind, workID, shareFile stri
 			return plan, err
 		}
 	} else {
-		entries, err := library.Scan(ctx, c.drive, id)
+		entries, err := library.Scan(ctx, d, id)
 		if err != nil {
 			return plan, err
 		}
@@ -154,7 +166,7 @@ func (c cli) previewImport(ctx context.Context, id, kind, workID, shareFile stri
 			return plan, err
 		}
 	}
-	plan.Drive = driveKind
+	plan.Drive = driveName
 	return plan, plan.Validate()
 }
 
@@ -165,18 +177,23 @@ func (c cli) executeImport(ctx context.Context, p library.Plan, shareFile string
 	if (p.SourceKind == "share") != (shareFile != "") {
 		return p, errors.New("share-file must match plan source kind")
 	}
-	root := strings.TrimSpace(os.Getenv("STRM_GO_115_ROOT"))
+	binding, err := c.binding(p.Drive)
+	if err != nil {
+		return p, err
+	}
+	d := binding.provider
+	root := binding.root
 	if root == "" || root == "0" {
-		return p, errors.New("set STRM_GO_115_ROOT to a non-root folder ID")
+		return p, fmt.Errorf("set %s to a non-root folder ID", binding.rootEnv)
 	}
 	if p.SourceKind == "share" {
-		sp, ref, err := c.shareInput(shareFile)
+		sp, ref, err := shareInput(d, shareFile)
 		if err != nil {
 			return p, err
 		}
-		return library.Receive(ctx, c.drive, sp, ref, p, root)
+		return library.Receive(ctx, d, sp, ref, p, root)
 	}
-	return p, library.Apply(ctx, c.drive, p, root)
+	return p, library.Apply(ctx, d, p, root)
 }
 
 func serverRefreshURL(base, token string) (string, error) {
@@ -234,11 +251,14 @@ func (c cli) runSync(ctx context.Context, f *flag.FlagSet, args []string, out io
 		return err
 	}
 
+	if _, err = c.binding(p.Drive); err != nil {
+		return err
+	}
 	if err = library.WriteSTRM(*dir, p, *base, os.Getenv("STRM_GO_PLAY_SECRET"), p.Drive); err != nil {
 		return err
 	}
-	if p.Work.Poster != "" {
-		poster, err := c.metadata.PosterImage(ctx, p.Work.Poster)
+	if images, ok := c.metadata.(metadata.PosterProvider); ok && p.Work.Poster != "" {
+		poster, err := images.PosterImage(ctx, p.Work.Poster)
 		if err != nil {
 			return fmt.Errorf("STRM/NFO written; poster failed: %w", err)
 		}

@@ -25,7 +25,7 @@ func TestMetadataNormalization(t *testing.T) {
 	defer s.Close()
 	c := New("token")
 	c.Base = s.URL
-	var p metadata.Provider = c
+	var p metadata.VideoProvider = c
 	results, e := p.Search(context.Background(), "example")
 	if e != nil || len(results) != 1 || results[0].Category() != "Anime" || results[0].ID != "5" {
 		t.Fatalf("search: %v %v", results, e)

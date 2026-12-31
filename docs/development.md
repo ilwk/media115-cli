@@ -5,12 +5,17 @@
 ## 架构
 
 - `internal/search.Provider`：现有 PanSou API 客户端。
-- `internal/metadata.Provider`：TMDB，将供应商数据规范化为 Work。
-- `internal/drive.Provider`：115 Open API 的文件操作、直链解析；分享功能是可选的 `ShareProvider` 能力。
+- `internal/metadata.VideoProvider`：TMDB，将供应商数据规范化为 Work。
+- `internal/drive.Provider`：115 App Cookie 和光鸭 Open API 的文件操作、直链解析；分享功能是可选的 `ShareProvider` 能力。
 - `internal/library`：分类、季集命名、只读计划、批量移动/转存、STRM/NFO、签名播放。
 - `cmd/strm`：组装上述 Provider、独立 JSON 命令；`serve` 是唯一常驻进程。
 
-项目灵感见 [README](../README.md#项目灵感)。115 分享接口参考 OpenStrm [v2.35.1 client.ts](https://github.com/indown/OpenStrm/blob/v2.35.1/apps/backend/src/services/cloud-115/client.ts)，Open API 接口参考 [115 SDK](https://github.com/OpenListTeam/115-sdk-go)。没有复制其实现。
+项目灵感见 [README](../README.md#项目灵感)。115 分享接口参考 OpenStrm [v2.35.1 client.ts](https://github.com/indown/OpenStrm/blob/v2.35.1/apps/backend/src/services/cloud-115/client.ts)，115 Cookie 直链参考 OpenStrm 的 `crypto.ts`，编码逻辑为 Go 移植，许可证保存在 [third-party](../third-party/)。光鸭适配依据[官方 Open API](https://github.com/guangyapan/agent-skills/tree/master/skills/guangyapan-open-api)。
+
+## 扩展边界
+
+- 网盘认证和总目录在 `cmd/strm/config.go` 按 Provider 注册，计划持久化网盘 ID，播放仅注册已配置的网盘。
+- 参考 Jellyfin 的媒体类型分层：现有 `metadata.VideoProvider` 面向影视；未来音乐等类型各自建立强类型模型与接口，不强行扩充影视 Work。封面获取通过可选的 `metadata.PosterProvider` 能力；暂不引入动态插件加载。
 
 ## 设计参考
 

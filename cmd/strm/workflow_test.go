@@ -104,7 +104,7 @@ func (s *testSearch) Search(_ context.Context, q search.Query) ([]search.Candida
 func runTestCLI(t *testing.T, d *testDrive, s *testSearch, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := (cli{drive: d, metadata: testMetadata{}, search: s}).run(context.Background(), args, &out)
+	err := (cli{drives: map[string]driveBinding{"115": {d, os.Getenv("STRM_GO_115_ROOT"), "STRM_GO_115_ROOT", true}}, defaultDrive: "115", metadata: testMetadata{}, search: s}).run(context.Background(), args, &out)
 	return out.String(), err
 }
 func save(t *testing.T, file, data string) {
@@ -376,5 +376,74 @@ func TestPlanStateAndMalformedInputs(t *testing.T) {
 	}
 	if d.moves+d.dirs+d.receives != 0 {
 		t.Fatal("invalid plan mutated cloud")
+	}
+}
+
+func TestConfiguredDriveSelection(t *testing.T) {
+	t.Setenv("STRM_GO_115_COOKIE", "")
+	t.Setenv("STRM_GO_GUANGYA_CLIENT_ID", "client")
+	t.Setenv("STRM_GO_GUANGYA_TOKEN", "token")
+	t.Setenv("STRM_GO_DEFAULT_DRIVE", "")
+	c := newCLI()
+	if c.defaultDrive != "guangya" || len(c.playbackProviders()) != 1 {
+		t.Fatal("single configured drive not selected")
+	}
+	t.Setenv("STRM_GO_115_COOKIE", "fixture=sample")
+	c = newCLI()
+	if c.defaultDrive != "115" || len(c.playbackProviders()) != 2 {
+		t.Fatal("configured provider binding incorrect")
+	}
+	t.Setenv("STRM_GO_DEFAULT_DRIVE", "guangya")
+	if newCLI().defaultDrive != "guangya" {
+		t.Fatal("explicit default ignored")
+	}
+}
+
+func TestPlanRetainsDrive(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("STRM_GO_PLAY_SECRET", strings.Repeat("x", 32))
+	t.Setenv("STRM_GO_LIBRARY_DIR", filepath.Join(dir, "library"))
+	t.Setenv("STRM_GO_PLAY_URL", "")
+	t.Setenv("MEDIA_SERVER_URL", "")
+	a := &testDrive{owned: map[string][]drive.Entry{"source": {{ID: "115file", Name: "Example.S01E01.mkv", PlayID: "115play", ParentID: "source"}}}}
+	b := &testDrive{owned: map[string][]drive.Entry{"source": {{ID: "gyfile", Name: "Example.S01E01.mkv", PlayID: "gyplay", ParentID: "source"}}}}
+	c := cli{drives: map[string]driveBinding{"115": {a, "aroot", "STRM_GO_115_ROOT", true}, "guangya": {struct{ drive.Provider }{b}, "broot", "STRM_GO_GUANGYA_ROOT", true}}, defaultDrive: "115", metadata: testMetadata{}, search: &testSearch{}}
+	call := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		err := c.run(context.Background(), args, &out)
+		return out.String(), err
+	}
+	data, e := call("import", "--drive", "guangya", "--work", "tv:42", "source")
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := parsePlan(t, data)
+	if p.Drive != "guangya" || p.Items[0].File.ID != "gyfile" {
+		t.Fatalf("wrong drive %+v", p)
+	}
+	plan := filepath.Join(dir, "plan.json")
+	save(t, plan, data)
+	if _, e := call("import", "--confirm", "--drive", "115", plan); e == nil {
+		t.Fatal("confirm accepted drive override")
+	}
+	data, e = call("import", "--confirm", plan)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if a.moves+a.dirs != 0 || b.moves != 1 || len(b.owned["broot"]) != 1 {
+		t.Fatal("wrong destination drive")
+	}
+	save(t, plan, data)
+	if _, e := call("sync", plan); e != nil {
+		t.Fatal(e)
+	}
+	bytes, e := os.ReadFile(filepath.Join(dir, "library", p.Items[0].Relative))
+	if e != nil || !strings.Contains(string(bytes), "provider=guangya") || !strings.Contains(string(bytes), "id=gyplay") {
+		t.Fatalf("wrong STRM link %s %v", bytes, e)
+	}
+	share := filepath.Join(dir, "share.json")
+	save(t, share, `{"url":"https://example.invalid/share"}`)
+	if _, e := call("list", "--drive", "guangya", "--share-file", share, "0"); e == nil {
+		t.Fatal("unsupported share listing accepted")
 	}
 }

@@ -30,8 +30,14 @@ func (w Work) Valid() bool {
 	return w.Source != "" && w.ID != "" && strings.TrimSpace(w.Title) != "" && (w.Type == "movie" || w.Type == "tv")
 }
 
-type Provider interface {
+// VideoProvider identifies movies and television works. Other media kinds
+// can define their own typed interfaces without expanding Work.
+type VideoProvider interface {
 	Search(context.Context, string) ([]Work, error)
 	Details(context.Context, string, string) (Work, error)
+}
+
+// PosterProvider is optional, independent of video metadata identification.
+type PosterProvider interface {
 	PosterImage(context.Context, string) ([]byte, error)
 }

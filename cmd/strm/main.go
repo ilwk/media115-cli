@@ -15,19 +15,17 @@ import (
 	"github.com/ilwk/strm-go/internal/library"
 	"github.com/ilwk/strm-go/internal/metadata"
 	"github.com/ilwk/strm-go/internal/search"
-	"github.com/ilwk/strm-go/internal/tmdb"
 )
 
 const defaultListen = "127.0.0.1:8091"
-const driveKind = "115"
 const metadataKind = "tmdb"
 
 const usage = `strm <command>
 
   search [--provider KIND] TITLE        find resource candidates
   identify TITLE                        identify a work
-  list [--share-file FILE] FOLDER_ID     inspect an owned or share folder
-  import --work movie:ID|tv:ID [--share-file FILE] FOLDER_ID
+  list [--drive KIND] [--share-file FILE] FOLDER_ID     inspect an owned or share folder
+  import [--drive KIND] --work movie:ID|tv:ID [--share-file FILE] FOLDER_ID
   import --confirm [--share-file FILE] PLAN
   sync [--output DIR] [--base URL] [--no-refresh] PLAN
   serve [--listen ADDRESS]               run playback redirect service
@@ -37,9 +35,10 @@ Use strm <command> --help for options. Flags precede positional arguments.
 `
 
 type cli struct {
-	drive    drive.Provider
-	metadata metadata.Provider
-	search   search.Provider
+	drives       map[string]driveBinding
+	defaultDrive string
+	metadata     metadata.VideoProvider
+	search       search.Provider
 }
 
 func output(w io.Writer, v any) error {
@@ -55,10 +54,7 @@ func flags(name string) *flag.FlagSet {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	p115 := drive.New115(os.Getenv("STRM_GO_115_TOKEN"))
-	p115.ShareCookie = os.Getenv("STRM_GO_115_COOKIE")
-	c := cli{drive: p115, metadata: tmdb.New(os.Getenv("TMDB_TOKEN")), search: search.NewPanSou(os.Getenv("PANSOU_URL"), os.Getenv("PANSOU_TOKEN"))}
-	return c.run(ctx, args, out)
+	return newCLI().run(ctx, args, out)
 }
 
 func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
@@ -70,7 +66,7 @@ func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
 	syntax := map[string]string{
 		"search":   "[--provider KIND] TITLE",
 		"identify": "TITLE",
-		"list":     "[--share-file FILE] FOLDER_ID",
+		"list":     "[--drive KIND] [--share-file FILE] FOLDER_ID",
 		"sync":     "[--output DIR] [--base URL] [--no-refresh] PLAN",
 		"serve":    "[--listen ADDRESS]",
 		"refresh":  "[--url URL]",
@@ -83,7 +79,7 @@ func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
 	case "import":
 		return c.runImport(ctx, f, args[1:], out)
 	case "search":
-		provider := f.String("provider", "115", "drive kind")
+		provider := f.String("provider", c.defaultDrive, "search result drive kind")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
@@ -110,6 +106,7 @@ func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return output(out, result)
 	case "list":
+		kind := f.String("drive", c.defaultDrive, "drive provider (115 or guangya)")
 		share := f.String("share-file", "", "authorized share JSON file")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
@@ -118,7 +115,11 @@ func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
 		if e != nil {
 			return e
 		}
-		list, e := c.folderList(*share)
+		binding, e := c.binding(*kind)
+		if e != nil {
+			return e
+		}
+		list, e := folderList(binding.provider, *share)
 		if e != nil {
 			return e
 		}
@@ -138,10 +139,11 @@ func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
 			return e
 		}
 		secret := os.Getenv("STRM_GO_PLAY_SECRET")
-		if len(secret) < 32 || os.Getenv("STRM_GO_115_TOKEN") == "" {
-			return errors.New("STRM_GO_115_TOKEN and STRM_GO_PLAY_SECRET (32+ characters) required")
+		providers := c.playbackProviders()
+		if len(secret) < 32 || len(providers) == 0 {
+			return errors.New("configure at least one drive and STRM_GO_PLAY_SECRET (32+ characters)")
 		}
-		s := &http.Server{Addr: *listen, Handler: library.Handler(map[string]drive.Provider{driveKind: c.drive}, secret), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+		s := &http.Server{Addr: *listen, Handler: library.Handler(providers, secret), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 		return s.ListenAndServe()
 	case "refresh":
 		base := f.String("url", os.Getenv("MEDIA_SERVER_URL"), "Emby/Jellyfin server base URL")

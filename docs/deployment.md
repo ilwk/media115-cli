@@ -6,10 +6,13 @@
 
 ## 配置播放凭据
 
-服务端仅需要 115 Open API Token 和稳定的播放签名密钥。使用系统密钥管理工具，或在服务所在主机创建仅 root 可读（0600）的 `/etc/strm/serve.env` 文件：
+服务端仅需要已配置网盘的认证凭据和稳定的播放签名密钥。同一个服务可同时处理 115 和光鸭。使用系统密钥管理工具，或在服务所在主机创建仅 root 可读（0600）的 `/etc/strm/serve.env` 文件：
 
 ```dotenv
-STRM_GO_115_TOKEN=替换为你的令牌
+STRM_GO_115_COOKIE=替换为你的 App 端 Cookie
+# 可选：光鸭认证
+# STRM_GO_GUANGYA_CLIENT_ID=
+# STRM_GO_GUANGYA_TOKEN=
 STRM_GO_PLAY_SECRET=替换为至少32字符的随机密钥
 ```
 
