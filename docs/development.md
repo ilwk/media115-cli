@@ -20,7 +20,7 @@
 | [OpenList](https://github.com/OpenListTeam/OpenList)、[rclone](https://rclone.org/docs/) | 统一存储 Provider，避免让网盘厂商的接口渗入媒体逻辑；配置一次、按需执行，对写操作提供预览。 |
 | [Auto_Symlink](https://github.com/shenxianmq/Auto_Symlink) | 媒体索引与原始文件分离，关注增量同步、元数据和孤立链接处理。后续若实现清理，应保留预览。 |
 | [go-emby2openlist](https://github.com/AmbitiousJun/go-emby2openlist)、[embyExternalUrl](https://github.com/bpking1/embyExternalUrl) | 302 与传统代理的边界、播放器兼容性和播放请求治理。当前项目只提供直链解析，不接管 Emby API。 |
-| [beets](https://beets.readthedocs.io/en/stable/reference/cli.html)、[FileBot](https://www.filebot.net/cli.html) | 面向任务的 CLI：常用流程与可组合的底层操作并存，识别不明确时停止而不是猜测。 |
+| [beets](https://beets.readthedocs.io/en/stable/reference/cli.html)、[FileBot](https://www.filebot.net/cli.html) | 面向任务的 CLI：单一入口与可组合的操作并存，识别不明确时停止而不是猜测。 |
 
 以上是设计和用法上的参考，并不表示本项目已经实现这些项目的全部功能或依赖这些项目。
 

@@ -62,7 +62,7 @@ Agent 可按自然语言完成搜索、识别、转存、整理、生成 STRM �
 | `strm sync PLAN` | 生成 STRM、NFO、海报，可自动刷新媒体库 |
 | `strm serve` | 运行播放跳转服务 |
 
-详细参数见 `strm <command> --help`，进阶命令见 `strm help --all`。
+完整命令见 `strm --help`，详细参数见 `strm <command> --help`。
 
 ## 文档
 

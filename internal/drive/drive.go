@@ -19,7 +19,6 @@ type Provider interface {
 	List(context.Context, string) ([]Entry, error)
 	MakeDir(context.Context, string, string) (string, error)
 	Move(context.Context, []string, string) error
-	Rename(context.Context, string, string) error
 	Resolve(context.Context, string, string) (string, error)
 }
 

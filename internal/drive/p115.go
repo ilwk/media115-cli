@@ -137,10 +137,6 @@ func (p *Open115) Move(ctx context.Context, ids []string, to string) error {
 	}
 	return nil
 }
-func (p *Open115) Rename(ctx context.Context, id, name string) error {
-	_, e := p.call(ctx, http.MethodPost, "/open/ufile/update", url.Values{"file_id": {id}, "file_name": {name}}, "")
-	return e
-}
 func (p *Open115) Resolve(ctx context.Context, pick, ua string) (string, error) {
 	r, e := p.call(ctx, http.MethodPost, "/open/ufile/downurl", url.Values{"pick_code": {pick}}, ua)
 	if e != nil {

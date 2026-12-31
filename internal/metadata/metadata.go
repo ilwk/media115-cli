@@ -17,7 +17,6 @@ type Work struct {
 	Poster    string `json:"poster_ref,omitempty"`
 }
 
-func (w Work) Display() string { return w.Title }
 func (w Work) Category() string {
 	if w.Animation {
 		return "Anime"

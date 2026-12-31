@@ -59,7 +59,7 @@ func TestReceiveThenSync(t *testing.T) {
 	if e := WriteSTRM(t.TempDir(), p, "http://localhost", secret, "115"); e == nil {
 		t.Fatal("share plan incorrectly playable before receive")
 	}
-	dest := Destination{ID: "7"}
+	dest := "7"
 	result, e := Receive(ctx, d, sp, ref, p, dest)
 	if e != nil || sp.calls != 1 || result.SourceKind != "received" || result.Items[0].File.PlayID != "play-1" {
 		t.Fatalf("receive result %+v, calls %d, err %v", result, sp.calls, e)
@@ -82,8 +82,9 @@ func TestReceiveConflictAndFailure(t *testing.T) {
 	p, d, sp := shareFixture(t)
 	ctx := context.Background()
 	ref := drive.ShareRef{URL: "https://115.com/s/sample"}
-	dest := Destination{ID: "7"}
-	d.entries["7"] = []drive.Entry{{ID: "show", Name: "Example (2020) [tmdbid=5]", Directory: true}}
+	dest := "7"
+	d.entries["7"] = []drive.Entry{{ID: "anime", Name: "Anime", Directory: true}}
+	d.entries["anime"] = []drive.Entry{{ID: "show", Name: "Example (2020) [tmdbid=5]", Directory: true}}
 	d.entries["show"] = []drive.Entry{{ID: "season", Name: "Season 01", Directory: true}}
 	d.entries["season"] = []drive.Entry{{ID: "other", Name: p.Items[0].File.Name, SHA1: "cccccccccccccccccccccccccccccccccccccccc", Size: 100, PlayID: "other"}}
 	if _, e := Receive(ctx, d, sp, ref, p, dest); e == nil || sp.calls != 0 {
@@ -98,5 +99,44 @@ func TestReceiveConflictAndFailure(t *testing.T) {
 	sp.files[0].Size++
 	if _, e := Receive(ctx, d, sp, ref, p, dest); e == nil || sp.calls != 1 {
 		t.Fatal("changed share not rejected")
+	}
+}
+
+func TestReceiveMultiSeasonPreflight(t *testing.T) {
+	p, d, sp := shareFixture(t)
+	sp.files[1].Name = "Example.S02E01.mkv"
+	p, err := PlanShare(p.Work, "0", sp.files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Drive = "115"
+	d.entries["root"] = []drive.Entry{{ID: "anime", Name: "Anime", Directory: true}}
+	d.entries["anime"] = []drive.Entry{{ID: "work", Name: "Example (2020) [tmdbid=5]", Directory: true}}
+	d.entries["work"] = []drive.Entry{{ID: "s1", Name: "Season 01", Directory: true}, {ID: "s2", Name: "Season 02", Directory: true}}
+	d.entries["s2"] = []drive.Entry{{ID: "conflict", Name: p.Items[1].File.Name}}
+	ctx := context.Background()
+	ref := drive.ShareRef{URL: "https://115.com/s/sample"}
+	if _, e := Receive(ctx, d, sp, ref, p, "root"); e == nil || sp.calls != 0 {
+		t.Fatalf("partial receive %v, calls=%d", e, sp.calls)
+	}
+	d.entries["s2"] = nil
+	if got, e := Receive(ctx, d, sp, ref, p, "root"); e != nil || sp.calls != 2 || got.SourceKind != "received" {
+		t.Fatalf("receive %v %+v", e, got)
+	}
+	if _, e := Receive(ctx, d, sp, ref, p, "root"); e != nil || sp.calls != 2 {
+		t.Fatalf("duplicate receive %v", e)
+	}
+}
+
+func TestReceiveMissingHashBeforeDirectories(t *testing.T) {
+	p, d, sp := shareFixture(t)
+	sp.files[0].SHA1 = ""
+	p, err := PlanShare(p.Work, "0", sp.files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Drive = "115"
+	if _, e := Receive(context.Background(), d, sp, drive.ShareRef{URL: "https://115.com/s/sample"}, p, "root"); e == nil || sp.calls+d.dirs != 0 {
+		t.Fatalf("missing hash accepted: %v", e)
 	}
 }

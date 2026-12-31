@@ -27,7 +27,6 @@ func (f *fakeDrive) MakeDir(context.Context, string, string) (string, error) {
 	panic("unexpected mutation")
 }
 func (f *fakeDrive) Move(context.Context, []string, string) error { panic("unexpected mutation") }
-func (f *fakeDrive) Rename(context.Context, string, string) error { panic("unexpected mutation") }
 func (f *fakeDrive) Resolve(_ context.Context, id, ua string) (string, error) {
 	f.calls++
 	return "https://example.test/media", nil
@@ -43,6 +42,7 @@ func TestPlanAndSync(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	p.Drive = "115"
 	if p.Category != "Anime" || p.Items[0].Season != 1 || p.Items[0].Episode != 2 {
 		t.Fatalf("plan: %+v", p)
 	}

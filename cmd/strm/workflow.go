@@ -16,21 +16,20 @@ import (
 
 	"github.com/ilwk/strm-go/internal/drive"
 	"github.com/ilwk/strm-go/internal/library"
-	"github.com/ilwk/strm-go/internal/metadata"
 )
 
-// A positional argument replaces its equivalent legacy flag, never both.
-func positional(f *flag.FlagSet, value, name string) (string, error) {
-	if f.NArg() > 1 || (f.NArg() == 1 && value != "") {
+func positional(f *flag.FlagSet, name string) (string, error) {
+	if f.NArg() != 1 || strings.TrimSpace(f.Arg(0)) == "" {
 		return "", fmt.Errorf("provide one %s (flags before positional argument)", name)
 	}
-	if f.NArg() == 1 {
-		value = f.Arg(0)
+	return f.Arg(0), nil
+}
+
+func noPositionals(f *flag.FlagSet) error {
+	if f.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
 	}
-	if strings.TrimSpace(value) == "" {
-		return "", fmt.Errorf("%s required", name)
-	}
-	return value, nil
+	return nil
 }
 
 func readPlan(path string) (library.Plan, error) {
@@ -40,35 +39,45 @@ func readPlan(path string) (library.Plan, error) {
 		return p, err
 	}
 	if err = json.Unmarshal(b, &p); err != nil {
-		return p, fmt.Errorf("invalid plan: %w", err)
+		return p, fmt.Errorf("invalid plan: %w; regenerate plan", err)
+	}
+	if err = p.Validate(); err != nil {
+		return p, err
+	}
+	if p.Drive != driveKind || p.Work.Source != metadataKind {
+		return p, errors.New("unknown plan provider; regenerate plan")
 	}
 	return p, nil
 }
 
-func destinationFor(p library.Plan) (library.Destination, error) {
-	root := "STRM_GO_" + strings.ToUpper(p.Drive) + "_ROOT"
-	key := root + "_" + strings.ToUpper(p.Work.Category())
-	dest := library.Destination{ID: strings.TrimSpace(os.Getenv(key))}
-	if dest.ID == "" {
-		key = root
-		dest = library.Destination{ID: strings.TrimSpace(os.Getenv(key)), IncludeCategory: true}
+func (c cli) shareInput(path string) (drive.ShareProvider, drive.ShareRef, error) {
+	ref, err := readShare(path)
+	if err != nil {
+		return nil, ref, err
 	}
-	if dest.ID == "" || dest.ID == "0" {
-		return dest, fmt.Errorf("set %s to a non-root folder ID", key)
+	sp, ok := c.drive.(drive.ShareProvider)
+	if !ok {
+		return nil, ref, errors.New("drive has no share capability")
 	}
-	return dest, nil
+	return sp, ref, nil
 }
 
-// import is intentionally two-phase: preview the selected work, then apply
-// that exact saved plan. It never selects a search result or writes on preview.
-func runImport(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer, drives map[string]drive.Provider, metas map[string]metadata.Provider) error {
-	folder := f.String("folder", "", "selected work folder ID")
+func (c cli) folderList(shareFile string) (func(context.Context, string) ([]drive.Entry, error), error) {
+	if shareFile == "" {
+		return c.drive.List, nil
+	}
+	sp, ref, err := c.shareInput(shareFile)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, id string) ([]drive.Entry, error) { return sp.ListShare(ctx, ref, id) }, nil
+}
+
+// Preview and confirmation are deliberately separate operations.
+func (c cli) runImport(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer) error {
 	work := f.String("work", "", "verified metadata type and ID, e.g. tv:123")
-	shareFile := f.String("share-file", "", "authorized share JSON file (optional)")
-	path := f.String("plan", "", "reviewed plan JSON file")
+	shareFile := f.String("share-file", "", "authorized share JSON file")
 	confirm := f.Bool("confirm", false, "apply a reviewed plan")
-	driveName := f.String("drive", "115", "drive provider")
-	metaName := f.String("source", "tmdb", "metadata provider")
 	f.Usage = func() {
 		fmt.Fprintln(f.Output(), "Preview: strm import --work tv:ID [--share-file FILE] FOLDER_ID")
 		fmt.Fprintln(f.Output(), "Apply:   strm import --confirm [--share-file FILE] PLAN")
@@ -78,27 +87,24 @@ func runImport(ctx context.Context, f *flag.FlagSet, args []string, out io.Write
 		return err
 	}
 	if *confirm {
-		if *work != "" || *folder != "" {
-			return errors.New("apply a saved plan, not a new work or folder")
+		if *work != "" {
+			return errors.New("apply a saved plan, not a new work")
 		}
-		planPath, err := positional(f, *path, "reviewed plan")
+		path, err := positional(f, "reviewed plan")
 		if err != nil {
 			return err
 		}
-		p, err := readPlan(planPath)
+		p, err := readPlan(path)
 		if err != nil {
 			return err
 		}
-		p, err = executeImport(ctx, drives, p, *shareFile)
+		p, err = c.executeImport(ctx, p, *shareFile)
 		if err != nil {
 			return err
 		}
 		return output(out, p)
 	}
-	if *path != "" {
-		return errors.New("applying an existing plan requires --confirm")
-	}
-	id, err := positional(f, *folder, "selected folder")
+	id, err := positional(f, "selected folder")
 	if err != nil {
 		return err
 	}
@@ -106,43 +112,31 @@ func runImport(ctx context.Context, f *flag.FlagSet, args []string, out io.Write
 	if !ok || (kind != "movie" && kind != "tv") || strings.TrimSpace(workID) == "" {
 		return errors.New("verified --work movie:ID or tv:ID required")
 	}
-	p, err := previewImport(ctx, drives, metas, *driveName, *metaName, id, kind, workID, *shareFile)
+	p, err := c.previewImport(ctx, id, kind, workID, *shareFile)
 	if err != nil {
 		return err
 	}
 	return output(out, p)
 }
 
-func previewImport(ctx context.Context, drives map[string]drive.Provider, metas map[string]metadata.Provider, driveName, metaName, id, kind, workID, shareFile string) (library.Plan, error) {
+func (c cli) previewImport(ctx context.Context, id, kind, workID, shareFile string) (library.Plan, error) {
 	var plan library.Plan
-	if kind != "movie" && kind != "tv" || workID == "" {
-		return plan, errors.New("verified metadata type and ID required")
-	}
-	if id == "" || shareFile == "" && id == "0" {
+	if id == "0" && shareFile == "" {
 		return plan, errors.New("select one work folder, not whole drive")
 	}
-	d, ok := drives[driveName]
-	if !ok {
-		return plan, errors.New("unknown drive provider")
-	}
-	m, ok := metas[metaName]
-	if !ok {
-		return plan, errors.New("unknown metadata provider")
-	}
-	w, err := m.Details(ctx, kind, workID)
+	w, err := c.metadata.Details(ctx, kind, workID)
 	if err != nil {
 		return plan, err
 	}
+	if w.Type != kind || w.ID != workID || w.Source != metadataKind {
+		return plan, errors.New("metadata does not match requested work")
+	}
 	if shareFile != "" {
-		ref, err := readShare(shareFile)
+		sp, ref, err := c.shareInput(shareFile)
 		if err != nil {
 			return plan, err
 		}
-		shares, ok := d.(drive.ShareProvider)
-		if !ok {
-			return plan, errors.New("drive has no share capability")
-		}
-		entries, err := library.ScanShare(ctx, shares, ref, id)
+		entries, err := library.ScanShare(ctx, sp, ref, id)
 		if err != nil {
 			return plan, err
 		}
@@ -151,7 +145,7 @@ func previewImport(ctx context.Context, drives map[string]drive.Provider, metas 
 			return plan, err
 		}
 	} else {
-		entries, err := library.Scan(ctx, d, id)
+		entries, err := library.Scan(ctx, c.drive, id)
 		if err != nil {
 			return plan, err
 		}
@@ -160,38 +154,29 @@ func previewImport(ctx context.Context, drives map[string]drive.Provider, metas 
 			return plan, err
 		}
 	}
-	plan.Drive = driveName
-	return plan, nil
+	plan.Drive = driveKind
+	return plan, plan.Validate()
 }
 
-func executeImport(ctx context.Context, drives map[string]drive.Provider, p library.Plan, shareFile string) (library.Plan, error) {
-	d, ok := drives[p.Drive]
-	if !ok {
-		return p, errors.New("unknown plan drive provider")
+func (c cli) executeImport(ctx context.Context, p library.Plan, shareFile string) (library.Plan, error) {
+	if p.SourceKind == "received" {
+		return p, errors.New("received plan is already organized")
 	}
-	dest, err := destinationFor(p)
-	if err != nil {
-		return p, err
+	if (p.SourceKind == "share") != (shareFile != "") {
+		return p, errors.New("share-file must match plan source kind")
 	}
-	switch p.SourceKind {
-	case "share":
-		ref, err := readShare(shareFile)
+	root := strings.TrimSpace(os.Getenv("STRM_GO_115_ROOT"))
+	if root == "" || root == "0" {
+		return p, errors.New("set STRM_GO_115_ROOT to a non-root folder ID")
+	}
+	if p.SourceKind == "share" {
+		sp, ref, err := c.shareInput(shareFile)
 		if err != nil {
 			return p, err
 		}
-		shares, ok := d.(drive.ShareProvider)
-		if !ok {
-			return p, errors.New("drive has no share capability")
-		}
-		return library.Receive(ctx, d, shares, ref, p, dest)
-	case "owned", "":
-		if shareFile != "" {
-			return p, errors.New("share-file is only valid for a share plan")
-		}
-		return p, library.Apply(ctx, d, p, dest)
-	default:
-		return p, errors.New("expected a new owned or share plan")
+		return library.Receive(ctx, c.drive, sp, ref, p, root)
 	}
+	return p, library.Apply(ctx, c.drive, p, root)
 }
 
 func serverRefreshURL(base, token string) (string, error) {
@@ -204,11 +189,7 @@ func serverRefreshURL(base, token string) (string, error) {
 	return u.String(), nil
 }
 
-func refreshMedia(ctx context.Context, base, token string) error {
-	endpoint, err := serverRefreshURL(base, token)
-	if err != nil {
-		return err
-	}
+func refreshMedia(ctx context.Context, endpoint, token string) error {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
 		return err
@@ -226,15 +207,14 @@ func refreshMedia(ctx context.Context, base, token string) error {
 	return nil
 }
 
-func runSync(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer, drives map[string]drive.Provider, metas map[string]metadata.Provider, secret string) error {
-	path := f.String("plan", "", "owned plan JSON file")
+func (c cli) runSync(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer) error {
 	dir := f.String("output", os.Getenv("STRM_GO_LIBRARY_DIR"), "STRM output directory")
 	base := f.String("base", cmp.Or(os.Getenv("STRM_GO_PLAY_URL"), "http://"+defaultListen), "reachable playback URL")
 	noRefresh := f.Bool("no-refresh", false, "do not refresh the configured media server")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	planPath, err := positional(f, *path, "plan")
+	planPath, err := positional(f, "plan")
 	if err != nil {
 		return err
 	}
@@ -242,8 +222,10 @@ func runSync(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer,
 		return errors.New("set STRM_GO_LIBRARY_DIR or pass --output")
 	}
 	refreshURL, token := os.Getenv("MEDIA_SERVER_URL"), os.Getenv("MEDIA_SERVER_TOKEN")
+	var endpoint string
 	if !*noRefresh && refreshURL != "" {
-		if _, err := serverRefreshURL(refreshURL, token); err != nil {
+		endpoint, err = serverRefreshURL(refreshURL, token)
+		if err != nil {
 			return err
 		}
 	}
@@ -251,18 +233,12 @@ func runSync(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer,
 	if err != nil {
 		return err
 	}
-	if _, ok := drives[p.Drive]; !ok {
-		return errors.New("unknown plan drive provider; regenerate plan")
-	}
-	if err = library.WriteSTRM(*dir, p, *base, secret, p.Drive); err != nil {
+
+	if err = library.WriteSTRM(*dir, p, *base, os.Getenv("STRM_GO_PLAY_SECRET"), p.Drive); err != nil {
 		return err
 	}
 	if p.Work.Poster != "" {
-		m, ok := metas[p.Work.Source]
-		if !ok {
-			return errors.New("STRM/NFO written; unknown metadata provider")
-		}
-		poster, err := m.PosterImage(ctx, p.Work.Poster)
+		poster, err := c.metadata.PosterImage(ctx, p.Work.Poster)
 		if err != nil {
 			return fmt.Errorf("STRM/NFO written; poster failed: %w", err)
 		}
@@ -271,8 +247,8 @@ func runSync(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer,
 		}
 	}
 	result := map[string]any{"status": "synced", "count": len(p.Items)}
-	if !*noRefresh && refreshURL != "" {
-		if err := refreshMedia(ctx, refreshURL, token); err != nil {
+	if endpoint != "" {
+		if err := refreshMedia(ctx, endpoint, token); err != nil {
 			return fmt.Errorf("STRM/NFO synced; media refresh failed: %w", err)
 		}
 		result["refresh"] = "requested"

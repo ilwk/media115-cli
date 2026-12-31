@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -59,9 +60,6 @@ func (d *testDrive) Move(_ context.Context, ids []string, parent string) error {
 	}
 	return nil
 }
-func (*testDrive) Rename(context.Context, string, string) error {
-	return errors.New("unexpected rename")
-}
 func (*testDrive) Resolve(context.Context, string, string) (string, error) {
 	return "", errors.New("unexpected resolve")
 }
@@ -106,7 +104,7 @@ func (s *testSearch) Search(_ context.Context, q search.Query) ([]search.Candida
 func runTestCLI(t *testing.T, d *testDrive, s *testSearch, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := runWithProviders(context.Background(), args, &out, map[string]drive.Provider{"115": d}, map[string]metadata.Provider{"tmdb": testMetadata{}}, map[string]search.Provider{"pansou": s})
+	err := (cli{drive: d, metadata: testMetadata{}, search: s}).run(context.Background(), args, &out)
 	return out.String(), err
 }
 func save(t *testing.T, file, data string) {
@@ -129,31 +127,40 @@ func TestShortSearchAndHelp(t *testing.T) {
 	if _, err := runTestCLI(t, nil, s, "search", "Example"); err != nil || s.query.Keyword != "Example" {
 		t.Fatalf("query=%+v, err=%v", s.query, err)
 	}
-	if _, err := runTestCLI(t, nil, s, "search", "--query", "Legacy"); err != nil || s.query.Keyword != "Legacy" {
-		t.Fatalf("legacy query=%+v, err=%v", s.query, err)
-	}
-	if _, err := runTestCLI(t, nil, s, "search", "--query", "One", "Two"); err == nil {
-		t.Fatal("ambiguous query accepted")
+	if _, err := runTestCLI(t, nil, s, "search", "--provider", "quark", "Another"); err != nil || s.query.Provider != "quark" {
+		t.Fatalf("query=%+v err=%v", s.query, err)
 	}
 	help, err := runTestCLI(t, nil, s, "--help")
-	if err != nil || !strings.Contains(help, "import") || strings.Contains(help, "share-plan") {
-		t.Fatalf("help=%s err=%v", help, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	help, err = runTestCLI(t, nil, s, "help", "--all")
-	if err != nil || !strings.Contains(help, "share-plan") {
-		t.Fatalf("advanced help missing: %v", err)
+	for _, name := range []string{"search", "identify", "list", "import", "sync", "serve", "refresh"} {
+		if !strings.Contains(help, "  "+name+" ") {
+			t.Fatalf("missing %s in help", name)
+		}
+		if _, err := runTestCLI(t, nil, s, name, "--help"); !errors.Is(err, flag.ErrHelp) {
+			t.Fatalf("help %s: %v", name, err)
+		}
+	}
+	for _, args := range [][]string{{"search", "--query", "Legacy"}, {"search", "One", "Two"}, {"help", "--all"}, {"plan"}, {"sync", "--plan", "old"}, {"list", "--folder", "1"}, {"serve", "extra"}, {"refresh", "extra"}, {"import", "--work", "tv:1", "1", "extra"}, {"identify"}, {"list"}} {
+		if _, err := runTestCLI(t, nil, s, args...); err == nil {
+			t.Fatalf("accepted legacy/invalid args %v", args)
+		}
 	}
 }
 
 func TestShareImportAndSync(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("STRM_GO_115_ROOT_MOVIES", "root")
+	t.Setenv("STRM_GO_115_ROOT", "root")
 	t.Setenv("STRM_GO_PLAY_SECRET", strings.Repeat("x", 32))
 	t.Setenv("STRM_GO_LIBRARY_DIR", filepath.Join(dir, "library"))
-	t.Setenv("STRM_GO_PLAY_URL", "http://127.0.0.1:8091")
+	t.Setenv("STRM_GO_PLAY_URL", "")
 	d := &testDrive{owned: map[string][]drive.Entry{}, share: []drive.Entry{{ID: "s1", Name: "example.mkv", Size: 10, SHA1: strings.Repeat("a", 40)}}}
 	shareFile := filepath.Join(dir, "share.json")
 	save(t, shareFile, `{"url":"https://example.invalid/authorized-share","password":"test"}`)
+	if _, err := runTestCLI(t, d, nil, "list", "--share-file", shareFile, "0"); err != nil {
+		t.Fatal(err)
+	}
 	data, err := runTestCLI(t, d, nil, "import", "--work", "movie:42", "--share-file", shareFile, "0")
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +174,7 @@ func TestShareImportAndSync(t *testing.T) {
 	}
 	planFile := filepath.Join(dir, "plan.json")
 	save(t, planFile, data)
-	if _, err := runTestCLI(t, d, nil, "import", "--plan", planFile); err == nil || d.receives != 0 {
+	if _, err := runTestCLI(t, d, nil, "import", planFile); err == nil || d.receives != 0 {
 		t.Fatal("applied without confirmation")
 	}
 	if _, err := runTestCLI(t, d, nil, "import", "--confirm", planFile); err == nil || d.receives != 0 {
@@ -212,7 +219,7 @@ func TestShareImportAndSync(t *testing.T) {
 }
 
 func TestOwnedImport(t *testing.T) {
-	t.Setenv("STRM_GO_115_ROOT_TV", "root")
+	t.Setenv("STRM_GO_115_ROOT", "root")
 	d := &testDrive{owned: map[string][]drive.Entry{"source": {{ID: "file1", PlayID: "play1", Name: "Example S01E01.mkv", ParentID: "source"}}}}
 	data, err := runTestCLI(t, d, nil, "import", "--work", "tv:42", "source")
 	if err != nil {
@@ -235,5 +242,139 @@ func TestRefreshRejectsInvalidEndpoint(t *testing.T) {
 		if _, err := serverRefreshURL(s, "abc"); err == nil {
 			t.Fatalf("accepted %s", s)
 		}
+	}
+}
+
+func TestOwnedDirectSyncAndOverrides(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("STRM_GO_115_ROOT", "")
+	t.Setenv("STRM_GO_PLAY_SECRET", strings.Repeat("x", 32))
+	t.Setenv("STRM_GO_PLAY_URL", "")
+	t.Setenv("MEDIA_SERVER_URL", "")
+	t.Setenv("MEDIA_SERVER_TOKEN", "")
+	t.Setenv("STRM_GO_LIBRARY_DIR", filepath.Join(dir, "default"))
+	d := &testDrive{owned: map[string][]drive.Entry{"source": {{ID: "1", Name: "Example.S01E01.mkv", PlayID: "p1", ParentID: "source"}}}}
+	if _, err := runTestCLI(t, d, nil, "list", "source"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := runTestCLI(t, d, nil, "import", "--work", "tv:42", "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := parsePlan(t, data)
+	file := filepath.Join(dir, "plan.json")
+	save(t, file, data)
+	if _, err := runTestCLI(t, d, nil, "import", "--confirm", file); err == nil {
+		t.Fatal("accepted empty cloud root")
+	}
+	if _, err := runTestCLI(t, d, nil, "sync", file); err != nil {
+		t.Fatal(err)
+	}
+	check := func(root, base string) {
+		content, err := os.ReadFile(filepath.Join(root, p.Items[0].Relative))
+		if err != nil || !strings.HasPrefix(string(content), base+"/play?") {
+			t.Fatalf("STRM %s: %s %v", root, content, err)
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(filepath.Join(root, p.Items[0].Relative))), "tvshow.nfo")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(filepath.Join(dir, "default"), "http://127.0.0.1:8091")
+	t.Setenv("STRM_GO_PLAY_URL", "http://env.example:8091")
+	t.Setenv("STRM_GO_LIBRARY_DIR", filepath.Join(dir, "env"))
+	if _, err := runTestCLI(t, d, nil, "sync", file); err != nil {
+		t.Fatal(err)
+	}
+	check(filepath.Join(dir, "env"), "http://env.example:8091")
+	t.Setenv("MEDIA_SERVER_URL", "http://example.invalid")
+	override := filepath.Join(dir, "override")
+	if _, err := runTestCLI(t, d, nil, "sync", "--output", override, "--base", "http://override.example:8091", file); err == nil {
+		t.Fatal("missing refresh token")
+	}
+	if _, err := os.Stat(override); !os.IsNotExist(err) {
+		t.Fatalf("unexpected local output: %v", err)
+	}
+	if _, err := runTestCLI(t, d, nil, "sync", "--no-refresh", "--output", override, "--base", "http://override.example:8091", file); err != nil {
+		t.Fatal(err)
+	}
+	check(override, "http://override.example:8091")
+	if d.moves+d.dirs+d.receives != 0 {
+		t.Fatal("direct sync mutated cloud")
+	}
+}
+
+func TestPlanStateAndMalformedInputs(t *testing.T) {
+	t.Setenv("STRM_GO_115_ROOT", "root")
+	t.Setenv("STRM_GO_PLAY_SECRET", strings.Repeat("x", 32))
+	t.Setenv("MEDIA_SERVER_URL", "")
+	dir := t.TempDir()
+	d := &testDrive{owned: map[string][]drive.Entry{"source": {{ID: "1", Name: "Example.S01E01.mkv", PlayID: "p1", ParentID: "source"}, {ID: "2", Name: "Example.S02E01.mkv", PlayID: "p2", ParentID: "source"}}}}
+	data, err := runTestCLI(t, d, nil, "import", "--work", "tv:42", "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shareFile := filepath.Join(dir, "share.json")
+	save(t, shareFile, `{"url":"https://example.invalid/share"}`)
+	for _, tc := range []struct {
+		name             string
+		change           func(*library.Plan)
+		importOK, syncOK bool
+	}{
+		{"empty", func(p *library.Plan) { p.SourceKind = "" }, false, false},
+		{"unknown", func(p *library.Plan) { p.SourceKind = "unknown" }, false, false},
+		{"wrong-category", func(p *library.Plan) { p.Category = "Movies" }, false, false},
+		{"bad-path", func(p *library.Plan) { p.Items[1].Relative = "../bad.strm" }, false, false},
+		{"duplicate-id", func(p *library.Plan) { p.Items[1].File.ID = p.Items[0].File.ID }, false, false},
+		{"received", func(p *library.Plan) { p.SourceKind = "received" }, false, true},
+		{"share", func(p *library.Plan) { p.SourceKind = "share" }, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := parsePlan(t, data)
+			tc.change(&p)
+			b, _ := json.Marshal(p)
+			file := filepath.Join(dir, tc.name+".json")
+			save(t, file, string(b))
+			if _, e := runTestCLI(t, d, nil, "import", "--confirm", file); (e == nil) != tc.importOK {
+				t.Fatalf("confirm result %v", e)
+			}
+			out := filepath.Join(dir, tc.name)
+			if _, e := runTestCLI(t, d, nil, "sync", "--output", out, file); (e == nil) != tc.syncOK {
+				t.Fatalf("sync result %v", e)
+			}
+			if !tc.syncOK {
+				if _, e := os.Stat(out); !os.IsNotExist(e) {
+					t.Fatal("invalid plan wrote output", e)
+				}
+			}
+		})
+	}
+	missing := filepath.Join(dir, "missing.json")
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(data), &raw); err != nil {
+		t.Fatal(err)
+	}
+	delete(raw, "source_kind")
+	b, _ := json.Marshal(raw)
+	save(t, missing, string(b))
+	if _, err := runTestCLI(t, d, nil, "import", "--confirm", missing); err == nil {
+		t.Fatal("missing source_kind accepted")
+	}
+	if _, err := runTestCLI(t, d, nil, "sync", "--output", filepath.Join(dir, "missing"), missing); err == nil {
+		t.Fatal("missing source_kind accepted for sync")
+	}
+	path := filepath.Join(dir, "valid.json")
+	save(t, path, data)
+	if _, e := runTestCLI(t, d, nil, "import", "--confirm", "--share-file", shareFile, path); e == nil {
+		t.Fatal("owned plan accepted share")
+	}
+	if _, e := runTestCLI(t, d, nil, "import", "--confirm", path, "extra"); e == nil {
+		t.Fatal("extra argument allowed")
+	}
+	t.Setenv("STRM_GO_115_ROOT", "0")
+	if _, e := runTestCLI(t, d, nil, "import", "--confirm", path); e == nil {
+		t.Fatal("root zero allowed")
+	}
+	if d.moves+d.dirs+d.receives != 0 {
+		t.Fatal("invalid plan mutated cloud")
 	}
 }

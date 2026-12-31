@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ilwk/strm-go/internal/drive"
 )
@@ -15,19 +14,25 @@ import (
 var shaPattern = regexp.MustCompile(`(?i)^[0-9a-f]{40}$`)
 
 func sameContent(a, b drive.Entry) bool {
-	return !b.Directory && a.Size > 0 && a.Size == b.Size && shaPattern.MatchString(a.SHA1) && strings.EqualFold(a.SHA1, b.SHA1) && b.PlayID != ""
+	return !b.Directory && b.ID != "" && a.Size > 0 && a.Size == b.Size && shaPattern.MatchString(a.SHA1) && strings.EqualFold(a.SHA1, b.SHA1) && b.PlayID != ""
 }
 
 // Receive reuses verified copies and returns a plan containing owned file IDs.
-func Receive(ctx context.Context, d drive.Provider, sp drive.ShareProvider, ref drive.ShareRef, p Plan, dest Destination) (Plan, error) {
-	if p.SourceKind != "share" || p.SourceID == "" || len(p.Items) == 0 {
+func Receive(ctx context.Context, d drive.Provider, sp drive.ShareProvider, ref drive.ShareRef, p Plan, root string) (Plan, error) {
+	if err := p.Validate(); err != nil {
+		return Plan{}, err
+	}
+	if p.SourceKind != "share" {
 		return Plan{}, errors.New("a share plan is required")
+	}
+	if root == "" || root == "0" {
+		return Plan{}, errors.New("invalid destination root")
 	}
 	files, err := ScanShare(ctx, sp, ref, p.SourceID)
 	if err != nil {
 		return Plan{}, err
 	}
-	category, batches, err := p.prepare(ctx, d, dest, files)
+	category, batches, err := p.prepare(ctx, d, root, files)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -50,32 +55,24 @@ func Receive(ctx context.Context, d drive.Provider, sp drive.ShareProvider, ref 
 
 // The listing can lag behind a successful transfer. Retry only reads.
 func (b batch) verifyReceived(ctx context.Context, d drive.Provider, source, result []Item) error {
-	for attempt := range 3 {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Second):
-			}
-		}
+	err := retryRead(ctx, func() (bool, error) {
 		rows, err := d.List(ctx, b.folder)
 		if err != nil {
-			return err
+			return false, err
 		}
 		named := byName(rows)
-		verified := true
 		for _, i := range b.indexes {
 			f := source[i].File
 			old := named[f.Name]
 			if len(old) != 1 || !sameContent(f, old[0]) {
-				verified = false
-				break
+				return false, nil
 			}
 			result[i].File = old[0]
 		}
-		if verified {
-			return nil
-		}
+		return true, nil
+	})
+	if err != nil {
+		return fmt.Errorf("transfer not verified; inspect destination before retrying: %w", err)
 	}
-	return errors.New("transfer not verified; inspect destination before retrying")
+	return nil
 }
