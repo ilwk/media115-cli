@@ -28,7 +28,7 @@ const usage = `strm <command>
   import [--drive KIND] --work movie:ID|tv:ID [--share-file FILE] FOLDER_ID
   import --confirm [--share-file FILE] PLAN
   sync [--output DIR] [--base URL] [--no-refresh] PLAN
-  serve [--listen ADDRESS]               run playback redirect service
+  serve [--listen ADDRESS] [--web]       run playback redirect service (optional search UI)
   refresh [--url URL]                    refresh media library
 
 Use strm <command> --help for options. Flags precede positional arguments.
@@ -68,7 +68,7 @@ func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
 		"identify": "TITLE",
 		"list":     "[--drive KIND] [--share-file FILE] FOLDER_ID",
 		"sync":     "[--output DIR] [--base URL] [--no-refresh] PLAN",
-		"serve":    "[--listen ADDRESS]",
+		"serve":    "[--listen ADDRESS] [--web]",
 		"refresh":  "[--url URL]",
 	}
 	f.Usage = func() {
@@ -132,6 +132,7 @@ func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
 		return c.runSync(ctx, f, args[1:], out)
 	case "serve":
 		listen := f.String("listen", defaultListen, "bind address")
+		web := f.Bool("web", false, "enable authenticated search and share transfer UI")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
@@ -143,7 +144,19 @@ func (c cli) run(ctx context.Context, args []string, out io.Writer) error {
 		if len(secret) < 32 || len(providers) == 0 {
 			return errors.New("configure at least one drive and STRM_GO_PLAY_SECRET (32+ characters)")
 		}
-		s := &http.Server{Addr: *listen, Handler: library.Handler(providers, secret), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+		handler := library.Handler(providers, secret)
+		if *web {
+			opts, err := configuredSync(os.Getenv("STRM_GO_LIBRARY_DIR"), defaultPlaybackBase(), false)
+			if err != nil {
+				return err
+			}
+			ui, err := newWebUI(c, opts, os.Getenv("STRM_GO_WEB_PASSWORD"))
+			if err != nil {
+				return err
+			}
+			handler = ui.handler(handler)
+		}
+		s := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 		return s.ListenAndServe()
 	case "refresh":
 		base := f.String("url", os.Getenv("MEDIA_SERVER_URL"), "Emby/Jellyfin server base URL")

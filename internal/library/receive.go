@@ -13,8 +13,26 @@ import (
 
 var shaPattern = regexp.MustCompile(`(?i)^[0-9a-f]{40}$`)
 
+func validShareContent(f drive.Entry) bool { return shaPattern.MatchString(f.SHA1) && f.Size > 0 }
+
+// ValidateShareTransfer checks the reviewed plan before exposing a confirm action.
+func (p Plan) ValidateShareTransfer() error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if p.SourceKind != "share" {
+		return errors.New("a share plan is required")
+	}
+	for _, item := range p.Items {
+		if !validShareContent(item.File) {
+			return errors.New("share lacks file hash/size; cannot verify transfer safely")
+		}
+	}
+	return nil
+}
+
 func sameContent(a, b drive.Entry) bool {
-	return !b.Directory && b.ID != "" && a.Size > 0 && a.Size == b.Size && shaPattern.MatchString(a.SHA1) && strings.EqualFold(a.SHA1, b.SHA1) && b.PlayID != ""
+	return !b.Directory && b.ID != "" && validShareContent(a) && a.Size == b.Size && strings.EqualFold(a.SHA1, b.SHA1) && b.PlayID != ""
 }
 
 // Receive reuses verified copies and returns a plan containing owned file IDs.

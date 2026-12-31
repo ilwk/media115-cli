@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>STRM · 媒体搜索</title>
+<link rel="stylesheet" href="/ui/style.css">
+<script defer src="/ui/app.js"></script>
+</head>
+<body>
+<main class="shell">
+  <header class="brand"><span class="logo">S</span><span>strm-go</span><span class="label">115 · 转存入库</span></header>
+  <section class="hero">
+    <p class="eyebrow">媒体库，从搜索开始</p>
+    <h1>今天想看什么？</h1>
+    <form id="search-form" role="search">
+      <input id="query" name="title" type="search" placeholder="输入电影、剧集名称" aria-label="作品名称" required maxlength="200" autocomplete="off">
+      <button id="search-button" type="submit">搜索</button>
+    </form>
+    <p id="search-status" class="status" role="status">搜索后选择你有权访问的分享，确认作品与目录即可入库。</p>
+  </section>
+  <section id="results-section" hidden>
+    <div class="section-head"><h2>搜索结果</h2><span id="result-count"></span></div>
+    <div id="results" class="results"></div>
+  </section>
+  <section id="transfer-panel" class="panel" hidden aria-labelledby="transfer-title">
+    <div class="section-head"><h2 id="transfer-title">确认转存</h2><button type="button" id="close-panel" class="quiet">关闭</button></div>
+    <p id="selected-share" class="source"></p>
+    <label class="field-label" for="work">作品（TMDB）</label>
+    <select id="work"></select>
+    <div class="section-head folder-head"><label class="field-label">分享目录</label><button type="button" id="back-folder" class="quiet" disabled>返回上级</button></div>
+    <p id="folder-path" class="source">根目录</p>
+    <div id="folders" class="folders"></div>
+    <button type="button" id="preview-button" class="secondary">预览当前目录</button>
+    <div id="preview" class="preview" hidden>
+      <h3 id="preview-title"></h3>
+      <ul id="preview-paths"></ul>
+      <button type="button" id="confirm-button">确认转存并入库</button>
+    </div>
+    <p id="transfer-status" class="status" role="status"></p>
+    <button type="button" id="retry-button" class="secondary" hidden>仅重试本地同步</button>
+  </section>
+  <footer>转存后自动整理、生成 STRM 并刷新已配置的媒体库。</footer>
+</main>
+</body>
+</html>

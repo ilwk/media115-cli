@@ -27,6 +27,7 @@ STRM_GO_LIBRARY_DIR=/media
 | `STRM_GO_DEFAULT_DRIVE` | 可选默认网盘（`115` 或 `guangya`）；仅配置一家时自动选用，两家都配置时默认 115 |
 | `PANSOU_URL`、`PANSOU_TOKEN` | 搜索服务地址与可选 bearer token，只在搜索时需要 |
 | `STRM_GO_PLAY_URL` | 播放服务地址，默认 `http://127.0.0.1:8091`；跨主机或容器请配置可达地址 |
+| `STRM_GO_WEB_PASSWORD` | 启用可选 Web UI 时必填，独立强密码（至少 16 字符） |
 | `MEDIA_SERVER_URL`、`MEDIA_SERVER_TOKEN` | 可选的 Emby/Jellyfin API 地址与密钥；配置后 sync 自动刷新 |
 
 凭据由使用者自行合法配置，严禁提交进 Git。115 不需要 Open API Token，需有效 App 端 Cookie；网页版 Cookie 可能仅支持目录读取，不能播放。光鸭使用[官方 Open API](https://github.com/guangyapan/agent-skills/tree/master/skills/guangyapan-open-api)，应用需要相应权限，Token 过期后手动更新。Agent 需在安装 CLI 的机器上运行命令。`serve` 默认监听本机 `127.0.0.1:8091`，若 Emby/Jellyfin 在别的容器或机器，按实际可信网络配置监听和反向代理；不应向公网裸露。HMAC 播放链接相当于访问凭证，只向授权播放器提供，密钥轮换后需要重新生成 STRM。
@@ -106,3 +107,16 @@ strm sync --help
 ```
 
 可以独立执行 `strm refresh` 请求媒体库刷新。选项放在位置参数之前；`sync` 的 `--output`、`--base` 可覆盖默认配置。CLI 标准输出为 JSON，错误写入标准错误，方便 Agent 和脚本组合。
+
+
+## 极简 Web UI
+
+使用已有 115、TMDB、PanSou 和 STRM 配置，另设一个至少 16 字符的独立随机密码 `STRM_GO_WEB_PASSWORD`。转存需要已配置 `STRM_GO_115_ROOT` 和可写的本地媒体库目录。
+
+```sh
+strm serve --web
+```
+
+打开 `http://127.0.0.1:8091`，浏览器认证用户名 `strm`，密码为你配置的值。搜索片名，点击结果的「转存」，选择正确的作品与分享目录，预览并确认后自动转存、生成 STRM/NFO/海报，按配置刷新媒体库。若转存完成但本地同步失败，可以仅重试同步；不会再次转存。预览和重试状态只在内存中短暂保存（15 分钟），没有数据库或任务队列。
+
+Web UI 目前只支持 115 分享转存；光鸭自有文件仍使用 CLI。默认 `strm serve` 不启用 UI。Web UI 与 302 共用一个进程，本机访问最简单，跨主机使用可信的 HTTPS 反代，不公开 Cookie、密码或签名链接。保持配置文件私有。

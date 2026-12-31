@@ -75,3 +75,22 @@ systemctl status strm
 默认仅监听 loopback。若 Emby/Jellyfin 在另一个容器或主机，需选择它可访问的可信内网地址，或通过已有的内网反代提供入口；STRM 中的 `--base` 应对应该地址。不要裸露到公网。此服务没有视频缓存或转码功能，不需要额外持久化数据目录。
 
 Windows 等无 systemd 的系统直接运行 `strm serve` 即可，由所在系统的服务管理器负责自启。
+
+
+## 开启 Web UI（可选）
+
+Web UI 默认关闭；启动 `strm serve --web` 仍在同一进程提供 302 和搜索转存界面。除播放凭据外，环境文件需提供 115 Cookie、`STRM_GO_115_ROOT`、TMDB、PanSou、`STRM_GO_LIBRARY_DIR` 及独立的 `STRM_GO_WEB_PASSWORD`。媒体库需要可写，不能直接沿用仅播放的动态用户只读权限。
+
+NixOS 示例：先创建媒体库目录，确保指定现有媒体组可写，再在现有配置中启用：
+
+```nix
+services.strm-go.web = {
+  enable = true;
+  libraryDirectory = "/media/strm";
+  group = "media";
+};
+```
+
+启用时模块使用稳定的 `strm-go` 系统用户，授予上述目录写权限白名单；实际文件系统权限仍需由管理员设置（建议媒体组具有目录读写/遍历权限）。不要在环境文件中再设置不同的 `STRM_GO_LIBRARY_DIR`。
+
+普通 systemd 部署请用 `systemctl edit strm` 设置 `ExecStart` 为 `strm serve --web --listen ADDRESS`（使用实际安装的绝对路径），为服务指定具有媒体库写权限的稳定系统用户和组、设置 `DynamicUser=no`，并将现有媒体库路径加入 `ReadWritePaths`。服务环境文件仍仅 root 可读。Web UI 密码用于 HTTP Basic 认证，跨机器访问必须通过可信 HTTPS 反代；普通播放端的签名链接不受 UI 登录影响。

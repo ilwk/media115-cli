@@ -51,27 +51,38 @@ func readPlan(path string) (library.Plan, error) {
 	return p, nil
 }
 
-func shareInput(d drive.Provider, path string) (drive.ShareProvider, drive.ShareRef, error) {
+func optionalShare(path string) (*drive.ShareRef, error) {
+	if path == "" {
+		return nil, nil
+	}
 	ref, err := readShare(path)
-	if err != nil {
-		return nil, ref, err
-	}
-	sp, ok := d.(drive.ShareProvider)
-	if !ok {
-		return nil, ref, errors.New("drive has no share capability")
-	}
-	return sp, ref, nil
-}
-
-func folderList(d drive.Provider, shareFile string) (func(context.Context, string) ([]drive.Entry, error), error) {
-	if shareFile == "" {
-		return d.List, nil
-	}
-	sp, ref, err := shareInput(d, shareFile)
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context, id string) ([]drive.Entry, error) { return sp.ListShare(ctx, ref, id) }, nil
+	return &ref, nil
+}
+
+func shareProvider(d drive.Provider) (drive.ShareProvider, error) {
+	sp, ok := d.(drive.ShareProvider)
+	if !ok {
+		return nil, errors.New("drive has no share capability")
+	}
+	return sp, nil
+}
+
+func folderList(d drive.Provider, shareFile string) (func(context.Context, string) ([]drive.Entry, error), error) {
+	ref, err := optionalShare(shareFile)
+	if err != nil {
+		return nil, err
+	}
+	if ref == nil {
+		return d.List, nil
+	}
+	sp, err := shareProvider(d)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, id string) ([]drive.Entry, error) { return sp.ListShare(ctx, *ref, id) }, nil
 }
 
 // Preview and confirmation are deliberately separate operations.
@@ -100,7 +111,11 @@ func (c cli) runImport(ctx context.Context, f *flag.FlagSet, args []string, out 
 		if err != nil {
 			return err
 		}
-		p, err = c.executeImport(ctx, p, *shareFile)
+		ref, err := optionalShare(*shareFile)
+		if err != nil {
+			return err
+		}
+		p, err = c.executeImport(ctx, p, ref)
 		if err != nil {
 			return err
 		}
@@ -114,16 +129,20 @@ func (c cli) runImport(ctx context.Context, f *flag.FlagSet, args []string, out 
 	if !ok || (kind != "movie" && kind != "tv") || strings.TrimSpace(workID) == "" {
 		return errors.New("verified --work movie:ID or tv:ID required")
 	}
-	p, err := c.previewImport(ctx, cmp.Or(*driveName, c.defaultDrive), id, kind, workID, *shareFile)
+	ref, err := optionalShare(*shareFile)
+	if err != nil {
+		return err
+	}
+	p, err := c.previewImport(ctx, cmp.Or(*driveName, c.defaultDrive), id, kind, workID, ref)
 	if err != nil {
 		return err
 	}
 	return output(out, p)
 }
 
-func (c cli) previewImport(ctx context.Context, driveName, id, kind, workID, shareFile string) (library.Plan, error) {
+func (c cli) previewImport(ctx context.Context, driveName, id, kind, workID string, ref *drive.ShareRef) (library.Plan, error) {
 	var plan library.Plan
-	if id == "0" && shareFile == "" {
+	if id == "0" && ref == nil {
 		return plan, errors.New("select one work folder, not whole drive")
 	}
 	binding, err := c.binding(driveName)
@@ -131,7 +150,7 @@ func (c cli) previewImport(ctx context.Context, driveName, id, kind, workID, sha
 		return plan, err
 	}
 	d := binding.provider
-	if shareFile != "" {
+	if ref != nil {
 		if _, ok := d.(drive.ShareProvider); !ok {
 			return plan, errors.New("drive has no share capability")
 		}
@@ -143,12 +162,12 @@ func (c cli) previewImport(ctx context.Context, driveName, id, kind, workID, sha
 	if w.Type != kind || w.ID != workID || w.Source != metadataKind {
 		return plan, errors.New("metadata does not match requested work")
 	}
-	if shareFile != "" {
-		sp, ref, err := shareInput(d, shareFile)
+	if ref != nil {
+		sp, err := shareProvider(d)
 		if err != nil {
 			return plan, err
 		}
-		entries, err := library.ScanShare(ctx, sp, ref, id)
+		entries, err := library.ScanShare(ctx, sp, *ref, id)
 		if err != nil {
 			return plan, err
 		}
@@ -170,11 +189,11 @@ func (c cli) previewImport(ctx context.Context, driveName, id, kind, workID, sha
 	return plan, plan.Validate()
 }
 
-func (c cli) executeImport(ctx context.Context, p library.Plan, shareFile string) (library.Plan, error) {
+func (c cli) executeImport(ctx context.Context, p library.Plan, ref *drive.ShareRef) (library.Plan, error) {
 	if p.SourceKind == "received" {
 		return p, errors.New("received plan is already organized")
 	}
-	if (p.SourceKind == "share") != (shareFile != "") {
+	if (p.SourceKind == "share") != (ref != nil) {
 		return p, errors.New("share-file must match plan source kind")
 	}
 	binding, err := c.binding(p.Drive)
@@ -187,11 +206,11 @@ func (c cli) executeImport(ctx context.Context, p library.Plan, shareFile string
 		return p, fmt.Errorf("set %s to a non-root folder ID", binding.rootEnv)
 	}
 	if p.SourceKind == "share" {
-		sp, ref, err := shareInput(d, shareFile)
+		sp, err := shareProvider(d)
 		if err != nil {
 			return p, err
 		}
-		return library.Receive(ctx, d, sp, ref, p, root)
+		return library.Receive(ctx, d, sp, *ref, p, root)
 	}
 	return p, library.Apply(ctx, d, p, root)
 }
@@ -224,54 +243,81 @@ func refreshMedia(ctx context.Context, endpoint, token string) error {
 	return nil
 }
 
+type syncOptions struct {
+	dir, base, secret, refreshURL, refreshToken string
+}
+
+func configuredSync(dir, base string, noRefresh bool) (syncOptions, error) {
+	o := syncOptions{dir: dir, base: base, secret: os.Getenv("STRM_GO_PLAY_SECRET")}
+	if dir == "" {
+		return o, errors.New("set STRM_GO_LIBRARY_DIR or pass --output")
+	}
+	if _, err := library.PlaybackURL(base, o.secret, "115", "validate"); err != nil {
+		return o, err
+	}
+	if refreshURL := os.Getenv("MEDIA_SERVER_URL"); !noRefresh && refreshURL != "" {
+		o.refreshToken = os.Getenv("MEDIA_SERVER_TOKEN")
+		endpoint, err := serverRefreshURL(refreshURL, o.refreshToken)
+		if err != nil {
+			return o, err
+		}
+		o.refreshURL = endpoint
+	}
+	return o, nil
+}
+
+func defaultPlaybackBase() string {
+	return cmp.Or(os.Getenv("STRM_GO_PLAY_URL"), "http://"+defaultListen)
+}
+
 func (c cli) runSync(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer) error {
 	dir := f.String("output", os.Getenv("STRM_GO_LIBRARY_DIR"), "STRM output directory")
-	base := f.String("base", cmp.Or(os.Getenv("STRM_GO_PLAY_URL"), "http://"+defaultListen), "reachable playback URL")
+	base := f.String("base", defaultPlaybackBase(), "reachable playback URL")
 	noRefresh := f.Bool("no-refresh", false, "do not refresh the configured media server")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	planPath, err := positional(f, "plan")
+	path, err := positional(f, "plan")
 	if err != nil {
 		return err
 	}
-	if *dir == "" {
-		return errors.New("set STRM_GO_LIBRARY_DIR or pass --output")
-	}
-	refreshURL, token := os.Getenv("MEDIA_SERVER_URL"), os.Getenv("MEDIA_SERVER_TOKEN")
-	var endpoint string
-	if !*noRefresh && refreshURL != "" {
-		endpoint, err = serverRefreshURL(refreshURL, token)
-		if err != nil {
-			return err
-		}
-	}
-	p, err := readPlan(planPath)
+	opts, err := configuredSync(*dir, *base, *noRefresh)
 	if err != nil {
 		return err
 	}
+	p, err := readPlan(path)
+	if err != nil {
+		return err
+	}
+	result, err := c.syncPlan(ctx, p, opts)
+	if err != nil {
+		return err
+	}
+	return output(out, result)
+}
 
-	if _, err = c.binding(p.Drive); err != nil {
-		return err
+func (c cli) syncPlan(ctx context.Context, p library.Plan, o syncOptions) (map[string]any, error) {
+	if _, err := c.binding(p.Drive); err != nil {
+		return nil, err
 	}
-	if err = library.WriteSTRM(*dir, p, *base, os.Getenv("STRM_GO_PLAY_SECRET"), p.Drive); err != nil {
-		return err
+	if err := library.WriteSTRM(o.dir, p, o.base, o.secret, p.Drive); err != nil {
+		return nil, err
 	}
 	if images, ok := c.metadata.(metadata.PosterProvider); ok && p.Work.Poster != "" {
 		poster, err := images.PosterImage(ctx, p.Work.Poster)
 		if err != nil {
-			return fmt.Errorf("STRM/NFO written; poster failed: %w", err)
+			return nil, fmt.Errorf("STRM/NFO written; poster failed: %w", err)
 		}
-		if err = library.WritePoster(*dir, p, poster); err != nil {
-			return err
+		if err = library.WritePoster(o.dir, p, poster); err != nil {
+			return nil, err
 		}
 	}
 	result := map[string]any{"status": "synced", "count": len(p.Items)}
-	if endpoint != "" {
-		if err := refreshMedia(ctx, endpoint, token); err != nil {
-			return fmt.Errorf("STRM/NFO synced; media refresh failed: %w", err)
+	if o.refreshURL != "" {
+		if err := refreshMedia(ctx, o.refreshURL, o.refreshToken); err != nil {
+			return nil, fmt.Errorf("STRM/NFO synced; media refresh failed: %w", err)
 		}
 		result["refresh"] = "requested"
 	}
-	return output(out, result)
+	return result, nil
 }

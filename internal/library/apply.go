@@ -92,7 +92,7 @@ func (p Plan) matchGroups(files []drive.Entry, verifyShare bool) (map[string][]i
 			return nil, errors.New("source or plan changed; regenerate plan")
 		}
 		delete(expected, f.ID)
-		if share && verifyShare && (!shaPattern.MatchString(f.SHA1) || f.Size <= 0) {
+		if share && verifyShare && !validShareContent(f) {
 			return nil, errors.New("share lacks file hash/size; cannot verify transfer safely")
 		}
 		season := ""
