@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"github.com/ilwk/strm-go/internal/drive"
-	"github.com/ilwk/strm-go/internal/metadata"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,6 +16,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ilwk/strm-go/internal/drive"
+	"github.com/ilwk/strm-go/internal/metadata"
 )
 
 type Item struct {
@@ -33,6 +34,15 @@ type Plan struct {
 	Category   string        `json:"category"`
 	SourceID   string        `json:"source_id"`
 	Items      []Item        `json:"items"`
+}
+
+// workDir returns the work folder of a non-empty plan, above any season folder.
+func (p Plan) workDir() string {
+	dir := filepath.Dir(p.Items[0].Relative)
+	if p.Work.Type == "tv" {
+		dir = filepath.Dir(dir)
+	}
+	return dir
 }
 
 var epPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s([0-9]{1,3})[ ._-]*e([0-9]{1,4})(?:[^0-9]|$)`)
@@ -229,42 +239,31 @@ func WriteSTRM(root string, p Plan, base, secret, provider string) error {
 			return e
 		}
 	}
-	if len(p.Items) > 0 {
-		dir := filepath.Dir(p.Items[0].Relative)
-		name := "movie.nfo"
-		if p.Work.Type == "tv" {
-			dir = filepath.Dir(dir)
-			name = "tvshow.nfo"
-		}
-		tag := "movie"
-		if p.Work.Type == "tv" {
-			tag = "tvshow"
-		}
-		v := struct {
-			XMLName xml.Name
-			Title   string `xml:"title"`
-			Year    string `xml:"year"`
-			Plot    string `xml:"plot"`
-			TMDB    string `xml:"tmdbid,omitempty"`
-			Unique  struct {
-				Source string `xml:"type,attr"`
-				ID     string `xml:",chardata"`
-			} `xml:"uniqueid"`
-		}{XMLName: xml.Name{Local: tag}, Title: p.Work.Display(), Year: p.Work.Year, Plot: p.Work.Overview}
-		if p.Work.Source == "tmdb" {
-			v.TMDB = p.Work.ID
-		}
-		v.Unique.Source = p.Work.Source
-		v.Unique.ID = p.Work.ID
-		b, e := xml.MarshalIndent(v, "", "  ")
-		if e != nil {
-			return e
-		}
-		if e = writeNew(r, filepath.Join(dir, name), append([]byte(xml.Header), b...)); e != nil {
-			return e
-		}
+	tag := "movie"
+	if p.Work.Type == "tv" {
+		tag = "tvshow"
 	}
-	return nil
+	v := struct {
+		XMLName xml.Name
+		Title   string `xml:"title"`
+		Year    string `xml:"year"`
+		Plot    string `xml:"plot"`
+		TMDB    string `xml:"tmdbid,omitempty"`
+		Unique  struct {
+			Source string `xml:"type,attr"`
+			ID     string `xml:",chardata"`
+		} `xml:"uniqueid"`
+	}{XMLName: xml.Name{Local: tag}, Title: p.Work.Display(), Year: p.Work.Year, Plot: p.Work.Overview}
+	if p.Work.Source == "tmdb" {
+		v.TMDB = p.Work.ID
+	}
+	v.Unique.Source = p.Work.Source
+	v.Unique.ID = p.Work.ID
+	b, e := xml.MarshalIndent(v, "", "  ")
+	if e != nil {
+		return e
+	}
+	return writeNew(r, filepath.Join(p.workDir(), tag+".nfo"), append([]byte(xml.Header), b...))
 }
 func writeNew(r *os.Root, path string, b []byte) error {
 	if e := r.MkdirAll(filepath.Dir(path), 0755); e != nil {
@@ -299,18 +298,13 @@ func WritePoster(root string, p Plan, jpeg []byte) error {
 	if len(p.Items) == 0 {
 		return errors.New("empty plan")
 	}
-	relative := p.Items[0].Relative
-	if !filepath.IsLocal(relative) {
+	if !filepath.IsLocal(p.Items[0].Relative) {
 		return errors.New("invalid path")
-	}
-	dir := filepath.Dir(relative)
-	if p.Work.Type == "tv" {
-		dir = filepath.Dir(dir)
 	}
 	r, e := os.OpenRoot(root)
 	if e != nil {
 		return e
 	}
 	defer r.Close()
-	return writeNew(r, filepath.Join(dir, "poster.jpg"), jpeg)
+	return writeNew(r, filepath.Join(p.workDir(), "poster.jpg"), jpeg)
 }

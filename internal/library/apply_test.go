@@ -62,14 +62,15 @@ func TestApplyGroupsAndConflicts(t *testing.T) {
 		t.Fatal(e)
 	}
 	d := &mutableDrive{entries: map[string][]drive.Entry{"source": files}}
-	if e = Apply(ctx, d, p, "tvroot"); e != nil {
+	dest := Destination{ID: "tvroot"}
+	if e = Apply(ctx, d, p, dest); e != nil {
 		t.Fatal(e)
 	}
 	if d.moves != 1 || len(d.entries["source"]) != 0 {
 		t.Fatalf("not batched: %+v", d)
 	}
 	d = &mutableDrive{entries: map[string][]drive.Entry{"source": files, "tvroot": {{ID: "work", Name: "Example (2020) [tmdbid=5]", Directory: true}}, "work": {{ID: "season", Name: "Season 01", Directory: true}}, "season": {{ID: "other", Name: a.Name}}}}
-	if e = Apply(ctx, d, p, "tvroot"); e == nil || d.moves != 0 {
+	if e = Apply(ctx, d, p, dest); e == nil || d.moves != 0 {
 		t.Fatal("did not stop on conflict", e)
 	}
 }

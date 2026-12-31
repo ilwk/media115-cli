@@ -6,17 +6,20 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/ilwk/strm-go/internal/drive"
-	"github.com/ilwk/strm-go/internal/library"
-	"github.com/ilwk/strm-go/internal/metadata"
-	"github.com/ilwk/strm-go/internal/search"
-	"github.com/ilwk/strm-go/internal/tmdb"
 	"io"
 	"net/http"
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/ilwk/strm-go/internal/drive"
+	"github.com/ilwk/strm-go/internal/library"
+	"github.com/ilwk/strm-go/internal/metadata"
+	"github.com/ilwk/strm-go/internal/search"
+	"github.com/ilwk/strm-go/internal/tmdb"
 )
+
+const defaultListen = "127.0.0.1:8091"
 
 const usage = `strm <command>
 
@@ -30,9 +33,9 @@ Use strm help --all for advanced commands.
 `
 
 const advancedUsage = `strm <command>
-  search TITLE [--query NAME]                query configured authorized index
-  import --work tv:ID --folder ID           preview owned import
-  import --work tv:ID --folder ID --share-file FILE  preview share import
+  search TITLE                              query configured authorized index
+  import --work tv:ID FOLDER_ID             preview owned import
+  import --work tv:ID --share-file FILE FOLDER_ID  preview share import
   import --confirm [--share-file FILE] PLAN  execute reviewed import
   identify TITLE                             search metadata
   list --folder ID                            list authorized 115 directory
@@ -42,11 +45,11 @@ const advancedUsage = `strm <command>
   receive --share-file FILE --plan FILE --confirm   receive into final category
   apply --plan FILE --confirm                 organize authorized source files
   sync [--output DIR] [--base URL] PLAN      create STRM/NFO; optional media refresh
-  serve --listen 127.0.0.1:8091               authenticated playback redirect
+  serve [--listen ADDRESS]                   authenticated playback redirect
   refresh --url URL                           request Emby/Jellyfin library refresh
-Environment: STRM_GO_115_TOKEN, STRM_GO_115_COOKIE, TMDB_TOKEN, STRM_GO_PLAY_SECRET, MEDIA_SERVER_TOKEN
-PANSOU_URL, PANSOU_TOKEN, STRM_GO_LIBRARY_DIR, STRM_GO_PLAY_URL, MEDIA_SERVER_URL
-Category roots: STRM_GO_115_ROOT_MOVIES, STRM_GO_115_ROOT_TV, STRM_GO_115_ROOT_ANIME
+Local library: STRM_GO_115_TOKEN, TMDB_TOKEN, STRM_GO_PLAY_SECRET, STRM_GO_LIBRARY_DIR
+Cloud organization: STRM_GO_115_ROOT (overrides: STRM_GO_115_ROOT_MOVIES, STRM_GO_115_ROOT_TV, STRM_GO_115_ROOT_ANIME)
+Optional: STRM_GO_115_COOKIE, STRM_GO_PLAY_URL, PANSOU_URL, PANSOU_TOKEN, MEDIA_SERVER_URL, MEDIA_SERVER_TOKEN
 `
 
 func output(w io.Writer, v any) error {
@@ -246,7 +249,7 @@ func runWithProviders(ctx context.Context, args []string, out io.Writer, drives 
 	case "sync":
 		return runSync(ctx, f, args[1:], out, drives, metas, secret)
 	case "serve":
-		listen := f.String("listen", "127.0.0.1:8091", "bind address")
+		listen := f.String("listen", defaultListen, "bind address")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}

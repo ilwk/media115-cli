@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,8 +45,18 @@ func readPlan(path string) (library.Plan, error) {
 	return p, nil
 }
 
-func rootFor(p library.Plan) string {
-	return os.Getenv("STRM_GO_" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
+func destinationFor(p library.Plan) (library.Destination, error) {
+	root := "STRM_GO_" + strings.ToUpper(p.Drive) + "_ROOT"
+	key := root + "_" + strings.ToUpper(p.Work.Category())
+	dest := library.Destination{ID: strings.TrimSpace(os.Getenv(key))}
+	if dest.ID == "" {
+		key = root
+		dest = library.Destination{ID: strings.TrimSpace(os.Getenv(key)), IncludeCategory: true}
+	}
+	if dest.ID == "" || dest.ID == "0" {
+		return dest, fmt.Errorf("set %s to a non-root folder ID", key)
+	}
+	return dest, nil
 }
 
 // import is intentionally two-phase: preview the selected work, then apply
@@ -158,6 +169,10 @@ func executeImport(ctx context.Context, drives map[string]drive.Provider, p libr
 	if !ok {
 		return p, errors.New("unknown plan drive provider")
 	}
+	dest, err := destinationFor(p)
+	if err != nil {
+		return p, err
+	}
 	switch p.SourceKind {
 	case "share":
 		ref, err := readShare(shareFile)
@@ -168,12 +183,12 @@ func executeImport(ctx context.Context, drives map[string]drive.Provider, p libr
 		if !ok {
 			return p, errors.New("drive has no share capability")
 		}
-		return library.Receive(ctx, d, shares, ref, p, rootFor(p))
+		return library.Receive(ctx, d, shares, ref, p, dest)
 	case "owned", "":
 		if shareFile != "" {
 			return p, errors.New("share-file is only valid for a share plan")
 		}
-		return p, library.Apply(ctx, d, p, rootFor(p))
+		return p, library.Apply(ctx, d, p, dest)
 	default:
 		return p, errors.New("expected a new owned or share plan")
 	}
@@ -214,7 +229,7 @@ func refreshMedia(ctx context.Context, base, token string) error {
 func runSync(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer, drives map[string]drive.Provider, metas map[string]metadata.Provider, secret string) error {
 	path := f.String("plan", "", "owned plan JSON file")
 	dir := f.String("output", os.Getenv("STRM_GO_LIBRARY_DIR"), "STRM output directory")
-	base := f.String("base", os.Getenv("STRM_GO_PLAY_URL"), "reachable playback URL")
+	base := f.String("base", cmp.Or(os.Getenv("STRM_GO_PLAY_URL"), "http://"+defaultListen), "reachable playback URL")
 	noRefresh := f.Bool("no-refresh", false, "do not refresh the configured media server")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -223,8 +238,8 @@ func runSync(ctx context.Context, f *flag.FlagSet, args []string, out io.Writer,
 	if err != nil {
 		return err
 	}
-	if *dir == "" || *base == "" {
-		return errors.New("set STRM_GO_LIBRARY_DIR and STRM_GO_PLAY_URL, or pass --output and --base")
+	if *dir == "" {
+		return errors.New("set STRM_GO_LIBRARY_DIR or pass --output")
 	}
 	refreshURL, token := os.Getenv("MEDIA_SERVER_URL"), os.Getenv("MEDIA_SERVER_TOKEN")
 	if !*noRefresh && refreshURL != "" {

@@ -59,11 +59,12 @@ func TestReceiveThenSync(t *testing.T) {
 	if e := WriteSTRM(t.TempDir(), p, "http://localhost", secret, "115"); e == nil {
 		t.Fatal("share plan incorrectly playable before receive")
 	}
-	result, e := Receive(ctx, d, sp, ref, p, "7")
+	dest := Destination{ID: "7"}
+	result, e := Receive(ctx, d, sp, ref, p, dest)
 	if e != nil || sp.calls != 1 || result.SourceKind != "received" || result.Items[0].File.PlayID != "play-1" {
 		t.Fatalf("receive result %+v, calls %d, err %v", result, sp.calls, e)
 	}
-	if _, e = Receive(ctx, d, sp, ref, p, "7"); e != nil || sp.calls != 1 {
+	if _, e = Receive(ctx, d, sp, ref, p, dest); e != nil || sp.calls != 1 {
 		t.Fatalf("not idempotent %v %d", e, sp.calls)
 	}
 	root := t.TempDir()
@@ -81,20 +82,21 @@ func TestReceiveConflictAndFailure(t *testing.T) {
 	p, d, sp := shareFixture(t)
 	ctx := context.Background()
 	ref := drive.ShareRef{URL: "https://115.com/s/sample"}
+	dest := Destination{ID: "7"}
 	d.entries["7"] = []drive.Entry{{ID: "show", Name: "Example (2020) [tmdbid=5]", Directory: true}}
 	d.entries["show"] = []drive.Entry{{ID: "season", Name: "Season 01", Directory: true}}
 	d.entries["season"] = []drive.Entry{{ID: "other", Name: p.Items[0].File.Name, SHA1: "cccccccccccccccccccccccccccccccccccccccc", Size: 100, PlayID: "other"}}
-	if _, e := Receive(ctx, d, sp, ref, p, "7"); e == nil || sp.calls != 0 {
+	if _, e := Receive(ctx, d, sp, ref, p, dest); e == nil || sp.calls != 0 {
 		t.Fatal("conflict not rejected")
 	}
 	d.entries["season"] = nil
 	sp.fail = true
-	if _, e := Receive(ctx, d, sp, ref, p, "7"); e == nil || sp.calls != 1 {
+	if _, e := Receive(ctx, d, sp, ref, p, dest); e == nil || sp.calls != 1 {
 		t.Fatal("failed transfer retried or ignored", fmt.Sprint(e))
 	}
 	sp.fail = false
 	sp.files[0].Size++
-	if _, e := Receive(ctx, d, sp, ref, p, "7"); e == nil || sp.calls != 1 {
+	if _, e := Receive(ctx, d, sp, ref, p, dest); e == nil || sp.calls != 1 {
 		t.Fatal("changed share not rejected")
 	}
 }
