@@ -9,3 +9,9 @@
 *.db-wal
 
 /.cache/
+
+/dist/
+/.private/
+/share.json
+/share-plan.json
+/owned-plan.json

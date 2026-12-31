@@ -14,6 +14,9 @@ import (
 // cloud files, never retries a write blindly, and preserves original filenames.
 // The caller must select the configured category root and authorize execution.
 func Apply(ctx context.Context, d drive.Provider, p Plan, categoryRoot string) error {
+	if p.SourceKind == "share" || p.SourceKind == "received" {
+		return errors.New("use receive for a share; received files are already organized")
+	}
 	if categoryRoot == "" || categoryRoot == "0" || p.SourceID == "" || p.SourceID == categoryRoot || len(p.Items) == 0 {
 		return errors.New("a separate, non-root category folder is required")
 	}

@@ -16,15 +16,17 @@ import (
 
 // Open115 uses the 115 Open API and a locally supplied bearer token. It never logs credentials.
 type Open115 struct {
-	Token  string
-	Base   string
-	Client *http.Client
-	mu     sync.Mutex
-	next   time.Time
+	Token       string
+	ShareCookie string
+	ShareBase   string
+	Base        string
+	Client      *http.Client
+	mu          sync.Mutex
+	next        time.Time
 }
 
 func New115(token string) *Open115 {
-	return &Open115{Token: token, Base: "https://proapi.115.com", Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Open115{Token: token, Base: "https://proapi.115.com", ShareBase: "https://webapi.115.com", Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 type response struct {
@@ -40,17 +42,8 @@ func (p *Open115) call(ctx context.Context, method, path string, form url.Values
 		return ret, errors.New("MEDIA115_TOKEN is required")
 	}
 	// Serialize starts to two requests/second; do not retry writes automatically.
-	p.mu.Lock()
-	wait := time.Until(p.next)
-	if wait < 0 {
-		wait = 0
-	}
-	p.next = time.Now().Add(wait + 500*time.Millisecond)
-	p.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return ret, ctx.Err()
-	case <-time.After(wait):
+	if e := p.wait(ctx); e != nil {
+		return ret, e
 	}
 	endpoint := p.Base + path
 	var body io.Reader
@@ -72,7 +65,7 @@ func (p *Open115) call(ctx context.Context, method, path string, form url.Values
 	}
 	res, err := p.Client.Do(req)
 	if err != nil {
-		return ret, err
+		return ret, errors.New("115 HTTP request failed")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
@@ -100,6 +93,8 @@ func (p *Open115) List(ctx context.Context, id string) ([]Entry, error) {
 			Parent   string `json:"pid"`
 			Category string `json:"fc"`
 			Pick     string `json:"pc"`
+			Size     int64  `json:"fs"`
+			SHA1     string `json:"sha1"`
 		}
 		if e = json.Unmarshal(r.Data, &rows); e != nil {
 			return nil, e
@@ -109,7 +104,7 @@ func (p *Open115) List(ctx context.Context, id string) ([]Entry, error) {
 				return nil, errors.New("invalid or repeated directory entry")
 			}
 			seen[v.ID] = true
-			out = append(out, Entry{ID: v.ID, Name: v.Name, ParentID: v.Parent, Directory: v.Category == "0", PlayID: v.Pick})
+			out = append(out, Entry{ID: v.ID, Name: v.Name, ParentID: v.Parent, Directory: v.Category == "0", PlayID: v.Pick, Size: v.Size, SHA1: v.SHA1})
 		}
 		offset += len(rows)
 		if len(rows) == 0 || int64(offset) >= r.Count {
@@ -170,4 +165,20 @@ func (p *Open115) Resolve(ctx context.Context, pick, ua string) (string, error) 
 		}
 	}
 	return "", errors.New("no matching HTTPS playback URL")
+}
+
+func (p *Open115) wait(ctx context.Context) error {
+	p.mu.Lock()
+	wait := time.Until(p.next)
+	if wait < 0 {
+		wait = 0
+	}
+	p.next = time.Now().Add(wait + 500*time.Millisecond)
+	p.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(wait):
+		return nil
+	}
 }

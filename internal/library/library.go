@@ -27,11 +27,12 @@ type Item struct {
 	Episode  int         `json:"episode,omitempty"`
 }
 type Plan struct {
-	Drive    string        `json:"drive"`
-	Work     metadata.Work `json:"work"`
-	Category string        `json:"category"`
-	SourceID string        `json:"source_id"`
-	Items    []Item        `json:"items"`
+	SourceKind string        `json:"source_kind,omitempty"`
+	Drive      string        `json:"drive"`
+	Work       metadata.Work `json:"work"`
+	Category   string        `json:"category"`
+	SourceID   string        `json:"source_id"`
+	Items      []Item        `json:"items"`
 }
 
 var epPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s([0-9]{1,3})[ ._-]*e([0-9]{1,4})(?:[^0-9]|$)`)
@@ -52,7 +53,16 @@ func Component(s string) (string, error) {
 	return s, nil
 }
 func PlanWork(w metadata.Work, source string, files []drive.Entry) (Plan, error) {
-	p := Plan{Work: w, Category: w.Category(), SourceID: source, Items: []Item{}}
+	return planWork(w, source, files, false)
+}
+func PlanShare(w metadata.Work, source string, files []drive.Entry) (Plan, error) {
+	return planWork(w, source, files, true)
+}
+func planWork(w metadata.Work, source string, files []drive.Entry, share bool) (Plan, error) {
+	p := Plan{Work: w, Category: w.Category(), SourceID: source, Items: []Item{}, SourceKind: "owned"}
+	if share {
+		p.SourceKind = "share"
+	}
 	if !w.Valid() {
 		return p, errors.New("choose a verified TMDB movie or TV id")
 	}
@@ -79,7 +89,7 @@ func PlanWork(w metadata.Work, source string, files []drive.Entry) (Plan, error)
 		if f.Directory || !IsVideo(f.Name) {
 			continue
 		}
-		if f.ID == "" || f.PlayID == "" {
+		if f.ID == "" || (!share && f.PlayID == "") {
 			return p, errors.New("file has no stable playback id")
 		}
 		base, err := Component(strings.TrimSuffix(f.Name, filepath.Ext(f.Name)))
@@ -114,6 +124,12 @@ func PlanWork(w metadata.Work, source string, files []drive.Entry) (Plan, error)
 }
 
 func Scan(ctx context.Context, d drive.Provider, root string) ([]drive.Entry, error) {
+	return scan(ctx, root, d.List)
+}
+func ScanShare(ctx context.Context, d drive.ShareProvider, ref drive.ShareRef, root string) ([]drive.Entry, error) {
+	return scan(ctx, root, func(c context.Context, id string) ([]drive.Entry, error) { return d.ListShare(c, ref, id) })
+}
+func scan(ctx context.Context, root string, list func(context.Context, string) ([]drive.Entry, error)) ([]drive.Entry, error) {
 	var files []drive.Entry
 	visited := map[string]bool{}
 	var walk func(string, int) error
@@ -122,7 +138,7 @@ func Scan(ctx context.Context, d drive.Provider, root string) ([]drive.Entry, er
 			return errors.New("directory cycle or too deep")
 		}
 		visited[id] = true
-		rows, e := d.List(ctx, id)
+		rows, e := list(ctx, id)
 		if e != nil {
 			return e
 		}
@@ -187,6 +203,12 @@ func Handler(providers map[string]drive.Provider, secret string) http.Handler {
 
 // WriteSTRM refuses to overwrite unrelated files; os.Root confines paths to the output tree.
 func WriteSTRM(root string, p Plan, base, secret, provider string) error {
+	if p.SourceKind == "share" {
+		return errors.New("receive and verify the share before generating STRM")
+	}
+	if len(p.Items) == 0 {
+		return errors.New("empty plan")
+	}
 	if e := os.MkdirAll(root, 0755); e != nil {
 		return e
 	}
@@ -196,7 +218,7 @@ func WriteSTRM(root string, p Plan, base, secret, provider string) error {
 	}
 	defer r.Close()
 	for _, it := range p.Items {
-		if !filepath.IsLocal(it.Relative) || filepath.Ext(it.Relative) != ".strm" {
+		if it.File.PlayID == "" || !filepath.IsLocal(it.Relative) || filepath.Ext(it.Relative) != ".strm" {
 			return errors.New("invalid relative STRM path")
 		}
 		link, e := PlaybackURL(base, secret, provider, it.File.PlayID)

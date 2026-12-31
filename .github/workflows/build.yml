@@ -1,0 +1,57 @@
+name: Test and build
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+      - run: go vet ./...
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            executable: media115
+          - goos: linux
+            goarch: arm64
+            executable: media115
+          - goos: windows
+            goarch: amd64
+            executable: media115.exe
+          - goos: darwin
+            goarch: arm64
+            executable: media115
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        env:
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags='-s -w' -o dist/${{ matrix.executable }} ./cmd/media115
+          cp -r skills dist/
+          cp README.md .env.example dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media115-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/

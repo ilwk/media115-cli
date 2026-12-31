@@ -24,11 +24,15 @@ const usage = `media115 <command>
   identify --query NAME                       search TMDB
   list --folder ID                            list authorized 115 directory
   plan --folder ID --type movie|tv --source tmdb --id ID  read-only library plan
+  share-list --share-file FILE --folder ID   inspect authorized share
+  share-plan --share-file FILE --folder ID --type movie|tv --id ID
+  receive --share-file FILE --plan FILE --confirm   receive into final category
   apply --plan FILE --confirm                 organize authorized source files
   sync --plan FILE --output DIR --base URL    create STRM and NFO from plan
   serve --listen 127.0.0.1:8091               authenticated playback redirect
   refresh --url URL                           request Emby/Jellyfin library refresh
-Environment: MEDIA115_TOKEN, TMDB_TOKEN, MEDIA115_PLAY_SECRET, MEDIA_SERVER_TOKEN
+Environment: MEDIA115_TOKEN, MEDIA115_COOKIE, TMDB_TOKEN, MEDIA115_PLAY_SECRET, MEDIA_SERVER_TOKEN
+PANSOU_URL, PANSOU_TOKEN
 Category roots: MEDIA115_ROOT_MOVIES, MEDIA115_ROOT_TV, MEDIA115_ROOT_ANIME
 `
 
@@ -49,6 +53,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	f := flags(args[0])
 	p115 := drive.New115(os.Getenv("MEDIA115_TOKEN"))
+	p115.ShareCookie = os.Getenv("MEDIA115_COOKIE")
 	drives := map[string]drive.Provider{"115": p115}
 	metas := map[string]metadata.Provider{"tmdb": tmdb.New(os.Getenv("TMDB_TOKEN"))}
 	searches := map[string]search.Provider{"pansou": search.NewPanSou(os.Getenv("PANSOU_URL"), os.Getenv("PANSOU_TOKEN"))}
@@ -147,6 +152,89 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		p.Drive = *driveName
 		return output(out, p)
+	case "share-list", "share-plan":
+		shareFile := f.String("share-file", "", "authorized share JSON file")
+		folder := f.String("folder", "0", "selected share folder id")
+		driveName := f.String("drive", "115", "drive provider")
+		source := f.String("source", "tmdb", "metadata provider")
+		workID := f.String("id", "", "metadata id")
+		kind := f.String("type", "", "movie or tv")
+		if e := f.Parse(args[1:]); e != nil {
+			return e
+		}
+		ref, e := readShare(*shareFile)
+		if e != nil {
+			return e
+		}
+		d, ok := drives[*driveName]
+		if !ok {
+			return errors.New("unknown drive provider")
+		}
+		sp, ok := d.(drive.ShareProvider)
+		if !ok {
+			return errors.New("drive has no share capability")
+		}
+		if args[0] == "share-list" {
+			v, e := sp.ListShare(ctx, ref, *folder)
+			if e != nil {
+				return e
+			}
+			return output(out, v)
+		}
+		m, ok := metas[*source]
+		if !ok {
+			return errors.New("unknown metadata provider")
+		}
+		w, e := m.Details(ctx, *kind, *workID)
+		if e != nil {
+			return e
+		}
+		files, e := library.ScanShare(ctx, sp, ref, *folder)
+		if e != nil {
+			return e
+		}
+		p, e := library.PlanShare(w, *folder, files)
+		if e != nil {
+			return e
+		}
+		p.Drive = *driveName
+		return output(out, p)
+	case "receive":
+		shareFile := f.String("share-file", "", "authorized share JSON file")
+		path := f.String("plan", "", "share plan JSON file")
+		confirm := f.Bool("confirm", false, "confirm share receive")
+		if e := f.Parse(args[1:]); e != nil {
+			return e
+		}
+		if !*confirm || *path == "" {
+			return errors.New("plan and explicit --confirm required")
+		}
+		ref, e := readShare(*shareFile)
+		if e != nil {
+			return e
+		}
+		b, e := os.ReadFile(*path)
+		if e != nil {
+			return e
+		}
+		var p library.Plan
+		if e = json.Unmarshal(b, &p); e != nil {
+			return e
+		}
+		d, ok := drives[p.Drive]
+		if !ok {
+			return errors.New("unknown drive provider")
+		}
+		sp, ok := d.(drive.ShareProvider)
+		if !ok {
+			return errors.New("drive has no share capability")
+		}
+		root := os.Getenv("MEDIA" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
+		result, e := library.Receive(ctx, d, sp, ref, p, root)
+		if e != nil {
+			return e
+		}
+		return output(out, result)
 	case "apply":
 		path := f.String("plan", "", "plan JSON file")
 		confirm := f.Bool("confirm", false, "confirm cloud moves")
@@ -254,4 +342,22 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func readShare(path string) (drive.ShareRef, error) {
+	var ref drive.ShareRef
+	if path == "" {
+		return ref, errors.New("share-file required")
+	}
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return ref, e
+	}
+	if e = json.Unmarshal(b, &ref); e != nil {
+		return ref, errors.New("invalid share reference JSON")
+	}
+	if ref.URL == "" {
+		return ref, errors.New("share URL required")
+	}
+	return ref, nil
 }
