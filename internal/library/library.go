@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"media115-cli/internal/drive"
-	"media115-cli/internal/tmdb"
+	"media115-cli/internal/metadata"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,10 +27,11 @@ type Item struct {
 	Episode  int         `json:"episode,omitempty"`
 }
 type Plan struct {
-	Work     tmdb.Work `json:"work"`
-	Category string    `json:"category"`
-	SourceID string    `json:"source_id"`
-	Items    []Item    `json:"items"`
+	Drive    string        `json:"drive"`
+	Work     metadata.Work `json:"work"`
+	Category string        `json:"category"`
+	SourceID string        `json:"source_id"`
+	Items    []Item        `json:"items"`
 }
 
 var epPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s([0-9]{1,3})[ ._-]*e([0-9]{1,4})(?:[^0-9]|$)`)
@@ -50,23 +51,29 @@ func Component(s string) (string, error) {
 	}
 	return s, nil
 }
-func PlanWork(w tmdb.Work, source string, files []drive.Entry) (Plan, error) {
+func PlanWork(w metadata.Work, source string, files []drive.Entry) (Plan, error) {
 	p := Plan{Work: w, Category: w.Category(), SourceID: source, Items: []Item{}}
-	if w.ID <= 0 || (w.Type != "tv" && w.Type != "movie") {
+	if !w.Valid() {
 		return p, errors.New("choose a verified TMDB movie or TV id")
 	}
 	title, e := Component(w.Display())
 	if e != nil {
 		return p, e
 	}
-	year := w.Year()
+	year := w.Year
 	if year == "" {
 		return p, errors.New("TMDB release year missing")
 	}
 	if _, e = strconv.Atoi(year); e != nil {
 		return p, errors.New("invalid year")
 	}
-	folder := fmt.Sprintf("%s (%s) [tmdbid=%d]", title, year, w.ID)
+	folder := fmt.Sprintf("%s (%s)", title, year)
+	if w.Source == "tmdb" {
+		if _, e := strconv.Atoi(w.ID); e != nil {
+			return p, errors.New("invalid TMDB ID")
+		}
+		folder += fmt.Sprintf(" [tmdbid=%s]", w.ID)
+	}
 	seen := map[string]bool{}
 	for _, f := range files {
 		if f.Directory || !IsVideo(f.Name) {
@@ -216,8 +223,17 @@ func WriteSTRM(root string, p Plan, base, secret, provider string) error {
 			Title   string `xml:"title"`
 			Year    string `xml:"year"`
 			Plot    string `xml:"plot"`
-			TMDB    int    `xml:"tmdbid"`
-		}{xml.Name{Local: tag}, p.Work.Display(), p.Work.Year(), p.Work.Overview, p.Work.ID}
+			TMDB    string `xml:"tmdbid,omitempty"`
+			Unique  struct {
+				Source string `xml:"type,attr"`
+				ID     string `xml:",chardata"`
+			} `xml:"uniqueid"`
+		}{XMLName: xml.Name{Local: tag}, Title: p.Work.Display(), Year: p.Work.Year, Plot: p.Work.Overview}
+		if p.Work.Source == "tmdb" {
+			v.TMDB = p.Work.ID
+		}
+		v.Unique.Source = p.Work.Source
+		v.Unique.ID = p.Work.ID
 		b, e := xml.MarshalIndent(v, "", "  ")
 		if e != nil {
 			return e

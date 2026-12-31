@@ -3,7 +3,7 @@ name: media115
 description: Manage authorized cloud-drive media in a self-hosted library with media115 CLI, TMDB identification, STRM/NFO synchronization, and Emby or Jellyfin refresh.
 ---
 
-Use the installed `media115` CLI rather than writing ad hoc cloud API scripts. Check `media115 --help` for the actual available commands. User's existing PanSou can supply candidate references to authorized sources; do not install a second search service or fetch protected media from unverified sources.
+Use the installed `media115` CLI rather than writing ad hoc cloud API scripts. Check `media115 --help` for the actual available commands. `media115 search --query TITLE --provider 115` queries the user-configured PanSou instance for candidate references to authorized sources; do not install a second search service or fetch protected media from unverified sources.
 
 1. Recognize the requested work using `media115 identify --query 'TITLE'`. Choose a matching TMDB ID and media type from title/year/season evidence; ask only on genuine ambiguity. Derive organization from metadata, not arbitrary folder choices.
 2. Use the existing authorized 115 folder or a user-provided authorized copy. List with `media115 list --folder ID`. Do not search or rearrange the entire drive when a work folder is enough.

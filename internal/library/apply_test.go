@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"media115-cli/internal/drive"
-	"media115-cli/internal/tmdb"
+	"media115-cli/internal/metadata"
 	"testing"
 )
 
@@ -55,7 +55,7 @@ func TestApplyGroupsAndConflicts(t *testing.T) {
 	ctx := context.Background()
 	a := drive.Entry{ID: "1", Name: "Example.S01E01.mkv", ParentID: "source", PlayID: "p1"}
 	b := drive.Entry{ID: "2", Name: "Example.S01E02.mkv", ParentID: "source", PlayID: "p2"}
-	work := tmdb.Work{ID: 5, Type: "tv", Name: "Example", FirstAir: "2020-01-01"}
+	work := metadata.Work{Source: "tmdb", ID: "5", Type: "tv", Title: "Example", Year: "2020"}
 	files := []drive.Entry{a, b}
 	p, e := PlanWork(work, "source", files)
 	if e != nil {

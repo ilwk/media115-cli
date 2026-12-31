@@ -9,17 +9,21 @@ import (
 	"io"
 	"media115-cli/internal/drive"
 	"media115-cli/internal/library"
+	"media115-cli/internal/metadata"
+	"media115-cli/internal/search"
 	"media115-cli/internal/tmdb"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const usage = `media115 <command>
+  search --query NAME --source pansou --provider 115          query configured authorized index
   identify --query NAME                       search TMDB
   list --folder ID                            list authorized 115 directory
-  plan --folder ID --type movie|tv --tmdb ID  read-only library plan
+  plan --folder ID --type movie|tv --source tmdb --id ID  read-only library plan
   apply --plan FILE --confirm                 organize authorized source files
   sync --plan FILE --output DIR --base URL    create STRM and NFO from plan
   serve --listen 127.0.0.1:8091               authenticated playback redirect
@@ -44,17 +48,40 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 	f := flags(args[0])
-	d := drive.New115(os.Getenv("MEDIA115_TOKEN"))
-	m := tmdb.New(os.Getenv("TMDB_TOKEN"))
+	p115 := drive.New115(os.Getenv("MEDIA115_TOKEN"))
+	drives := map[string]drive.Provider{"115": p115}
+	metas := map[string]metadata.Provider{"tmdb": tmdb.New(os.Getenv("TMDB_TOKEN"))}
+	searches := map[string]search.Provider{"pansou": search.NewPanSou(os.Getenv("PANSOU_URL"), os.Getenv("PANSOU_TOKEN"))}
 	secret := os.Getenv("MEDIA115_PLAY_SECRET")
 	switch args[0] {
+	case "search":
+		q := f.String("query", "", "keyword")
+		provider := f.String("provider", "115", "drive kind")
+		source := f.String("source", "pansou", "search provider")
+		if e := f.Parse(args[1:]); e != nil {
+			return e
+		}
+		s, ok := searches[*source]
+		if !ok {
+			return errors.New("unknown search provider")
+		}
+		result, e := s.Search(ctx, search.Query{Keyword: *q, Provider: *provider})
+		if e != nil {
+			return e
+		}
+		return output(out, result)
 	case "identify":
 		q := f.String("query", "", "title")
+		source := f.String("source", "tmdb", "metadata provider")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
 		if strings.TrimSpace(*q) == "" {
 			return errors.New("query required")
+		}
+		m, ok := metas[*source]
+		if !ok {
+			return errors.New("unknown metadata provider")
 		}
 		v, e := m.Search(ctx, *q)
 		if e != nil {
@@ -63,11 +90,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return output(out, v)
 	case "list":
 		id := f.String("folder", "", "folder id")
+		driveName := f.String("drive", "115", "drive provider")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
 		if *id == "" {
 			return errors.New("folder required")
+		}
+		d, ok := drives[*driveName]
+		if !ok {
+			return errors.New("unknown drive provider")
 		}
 		v, e := d.List(ctx, *id)
 		if e != nil {
@@ -77,14 +109,31 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case "plan":
 		id := f.String("folder", "", "source folder id")
 		kind := f.String("type", "", "movie or tv")
-		tid := f.Int("tmdb", 0, "TMDB id")
+		tid := f.Int("tmdb", 0, "TMDB id (compatibility shortcut)")
+		metadataID := f.String("id", "", "metadata provider ID")
+		source := f.String("source", "tmdb", "metadata provider")
+		driveName := f.String("drive", "115", "drive provider")
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
 		if *id == "" || *id == "0" {
 			return errors.New("select one work folder, not whole drive")
 		}
-		w, e := m.Details(ctx, *kind, *tid)
+		m, ok := metas[*source]
+		if !ok {
+			return errors.New("unknown metadata provider")
+		}
+		d, ok := drives[*driveName]
+		if !ok {
+			return errors.New("unknown drive provider")
+		}
+		if *metadataID == "" && *tid > 0 && *source == "tmdb" {
+			*metadataID = strconv.Itoa(*tid)
+		}
+		if *metadataID == "" {
+			return errors.New("metadata id required")
+		}
+		w, e := m.Details(ctx, *kind, *metadataID)
 		if e != nil {
 			return e
 		}
@@ -96,6 +145,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if e != nil {
 			return e
 		}
+		p.Drive = *driveName
 		return output(out, p)
 	case "apply":
 		path := f.String("plan", "", "plan JSON file")
@@ -114,7 +164,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if e = json.Unmarshal(b, &p); e != nil {
 			return e
 		}
-		root := os.Getenv("MEDIA115_ROOT_" + strings.ToUpper(p.Category))
+		d, ok := drives[p.Drive]
+		if !ok {
+			return errors.New("unknown plan drive provider; regenerate plan")
+		}
+		root := os.Getenv("MEDIA" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
 		if e = library.Apply(ctx, d, p, root); e != nil {
 			return e
 		}
@@ -137,10 +191,17 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if e = json.Unmarshal(b, &p); e != nil {
 			return e
 		}
-		if e = library.WriteSTRM(*dir, p, *base, secret, "115"); e != nil {
+		if _, ok := drives[p.Drive]; !ok {
+			return errors.New("unknown plan drive provider; regenerate plan")
+		}
+		if e = library.WriteSTRM(*dir, p, *base, secret, p.Drive); e != nil {
 			return e
 		}
 		if p.Work.Poster != "" {
+			m, ok := metas[p.Work.Source]
+			if !ok {
+				return errors.New("unknown metadata provider")
+			}
 			poster, e := m.PosterImage(ctx, p.Work.Poster)
 			if e != nil {
 				return fmt.Errorf("STRM/NFO written; poster failed: %w", e)
@@ -155,10 +216,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if e := f.Parse(args[1:]); e != nil {
 			return e
 		}
-		if len(secret) < 32 || d.Token == "" {
+		if len(secret) < 32 || p115.Token == "" {
 			return errors.New("MEDIA115_TOKEN and MEDIA115_PLAY_SECRET (32+ characters) required")
 		}
-		s := &http.Server{Addr: *listen, Handler: library.Handler(map[string]drive.Provider{"115": d}, secret), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+		s := &http.Server{Addr: *listen, Handler: library.Handler(drives, secret), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 		return s.ListenAndServe()
 	case "refresh":
 		base := f.String("url", "", "Emby/Jellyfin server base URL")

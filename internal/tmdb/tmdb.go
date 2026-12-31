@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"media115-cli/internal/metadata"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -13,7 +14,7 @@ import (
 	"time"
 )
 
-type Work struct {
+type rawWork struct {
 	ID       int    `json:"id"`
 	Type     string `json:"media_type"`
 	Title    string `json:"title"`
@@ -25,32 +26,22 @@ type Work struct {
 	Poster   string `json:"poster_path,omitempty"`
 }
 
-func (w Work) Display() string {
+func (w rawWork) normalize() metadata.Work {
+	title, date := w.Title, w.Release
 	if w.Type == "tv" {
-		return w.Name
+		title, date = w.Name, w.FirstAir
 	}
-	return w.Title
-}
-func (w Work) Year() string {
-	d := w.Release
-	if w.Type == "tv" {
-		d = w.FirstAir
+	year := ""
+	if len(date) >= 4 {
+		year = date[:4]
 	}
-	if len(d) >= 4 {
-		return d[:4]
-	}
-	return ""
-}
-func (w Work) Category() string {
+	animation := false
 	for _, g := range w.Genres {
 		if g == 16 {
-			return "Anime"
+			animation = true
 		}
 	}
-	if w.Type == "tv" {
-		return "TV"
-	}
-	return "Movies"
+	return metadata.Work{Source: "tmdb", ID: strconv.Itoa(w.ID), Type: w.Type, Title: title, Year: year, Animation: animation, Overview: w.Overview, Poster: w.Poster}
 }
 
 type Client struct {
@@ -81,46 +72,46 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 	}
 	return json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(out)
 }
-func (c *Client) Search(ctx context.Context, name string) ([]Work, error) {
+func (c *Client) Search(ctx context.Context, name string) ([]metadata.Work, error) {
 	var r struct {
-		Results []Work `json:"results"`
+		Results []rawWork `json:"results"`
 	}
 	e := c.get(ctx, "/search/multi", url.Values{"query": {name}, "language": {"zh-CN"}, "include_adult": {"false"}}, &r)
 	if e != nil {
 		return nil, e
 	}
-	out := []Work{}
+	out := []metadata.Work{}
 	for _, w := range r.Results {
 		if w.Type == "movie" || w.Type == "tv" {
-			out = append(out, w)
+			out = append(out, w.normalize())
 		}
 	}
 	return out, nil
 }
-func (c *Client) Details(ctx context.Context, kind string, id int) (Work, error) {
-	var w Work
+func (c *Client) Details(ctx context.Context, kind string, id string) (metadata.Work, error) {
+	var w rawWork
 	if kind != "movie" && kind != "tv" {
-		return w, errors.New("type must be movie or tv")
+		return metadata.Work{}, errors.New("type must be movie or tv")
 	}
-	if id <= 0 {
-		return w, errors.New("invalid TMDB id")
+	if n, e := strconv.Atoi(id); e != nil || n <= 0 {
+		return metadata.Work{}, errors.New("invalid TMDB id")
 	}
 	var r struct {
-		Work
+		rawWork
 		GenreDetails []struct {
 			ID int `json:"id"`
 		} `json:"genres"`
 	}
-	e := c.get(ctx, "/"+kind+"/"+strconv.Itoa(id), url.Values{"language": {"zh-CN"}}, &r)
+	e := c.get(ctx, "/"+kind+"/"+id, url.Values{"language": {"zh-CN"}}, &r)
 	if e != nil {
-		return w, e
+		return metadata.Work{}, e
 	}
-	w = r.Work
+	w = r.rawWork
 	w.Type = kind
 	for _, g := range r.GenreDetails {
 		w.Genres = append(w.Genres, g.ID)
 	}
-	return w, nil
+	return w.normalize(), nil
 }
 
 var posterPath = regexp.MustCompile(`^/[A-Za-z0-9_-]+\.jpg$`)
@@ -154,3 +145,5 @@ func (c *Client) PosterImage(ctx context.Context, path string) ([]byte, error) {
 	}
 	return b, nil
 }
+
+var _ metadata.Provider = (*Client)(nil)
