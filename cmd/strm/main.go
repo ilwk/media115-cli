@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const usage = `strm-go <command>
+const usage = `strm <command>
   search --query NAME --source pansou --provider 115          query configured authorized index
   identify --query NAME                       search TMDB
   list --folder ID                            list authorized 115 directory

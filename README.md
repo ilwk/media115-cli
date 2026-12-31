@@ -8,13 +8,13 @@
 - `internal/metadata.Provider`：TMDB，将供应商数据规范化为 Work。
 - `internal/drive.Provider`：115 Open API 的文件操作、直链解析；分享功能是可选的 `ShareProvider` 能力。
 - `internal/library`：分类、季集命名、只读计划、批量移动/转存、STRM/NFO、签名播放。
-- `cmd/strm-go`：组装上述 Provider、独立 JSON 命令；`serve` 是唯一常驻进程。
+- `cmd/strm`：组装上述 Provider、独立 JSON 命令；`serve` 是唯一常驻进程。
 
 整体参考 [OpenStrm](https://github.com/indown/OpenStrm) 和 [巡影](https://github.com/fancydirty/mediary-scout) 的使用流程；115 分享接口参考 OpenStrm [v2.35.1 client.ts](https://github.com/indown/OpenStrm/blob/v2.35.1/apps/backend/src/services/cloud-115/client.ts)，Open API 接口参考 [115 SDK](https://github.com/OpenListTeam/115-sdk-go)。没有复制其实现。
 
 ## 配置
 
-Go 1.25，标准库实现，无额外运行时。构建或下载对应平台的 `strm-go`（Windows 为 `strm-go.exe`）放入 PATH。将 `skills/strm-go` 安装到使用的 Agent 的 Skills 目录。所有配置通过平台自带的环境变量方式加载；`.env.example` 是配置示例，CLI 不会自行加载 `.env`。
+Go 1.25，标准库实现，无额外运行时。构建或下载对应平台的 `strm`（Windows 为 `strm.exe`）放入 PATH。将 `skills/strm-go` 安装到使用的 Agent 的 Skills 目录。所有配置通过平台自带的环境变量方式加载；`.env.example` 是配置示例，CLI 不会自行加载 `.env`。
 
 | 环境变量 | 用途 |
 |---|---|
@@ -33,34 +33,34 @@ Cookie 和 access token 均需使用者自行合法配置，严禁提交进 Git�
 先启动播放服务，示例端口根据你的内网调整：
 
 ```sh
-strm-go serve --listen 127.0.0.1:8091
+strm serve --listen 127.0.0.1:8091
 ```
 
 另一个终端由 Agent 或用户调用 CLI。搜索可选，只用于有权访问的资料；不安装新的盘搜服务。
 
 ```sh
-strm-go identify --query 'Example' --source tmdb
-strm-go search --query 'Example' --source pansou --provider 115
+strm identify --query 'Example' --source tmdb
+strm search --query 'Example' --source pansou --provider 115
 ```
 
 **导入已有网盘目录**（示例 ID 都是假数据；Linux shell，Windows PowerShell 7 可用相同命令，或 `Out-File -Encoding utf8NoBOM` 确保 JSON 文件采用无 BOM UTF-8）：
 
 ```sh
-strm-go plan --folder 123 --type tv --source tmdb --id 456 > owned-plan.json
+strm plan --folder 123 --type tv --source tmdb --id 456 > owned-plan.json
 # 核对预览后，已授权移动时才执行；否则略过 apply
-strm-go apply --plan owned-plan.json --confirm
-strm-go sync --plan owned-plan.json --output /path/to/media --base http://127.0.0.1:8091
-strm-go refresh --url http://127.0.0.1:8096
+strm apply --plan owned-plan.json --confirm
+strm sync --plan owned-plan.json --output /path/to/media --base http://127.0.0.1:8091
+strm refresh --url http://127.0.0.1:8096
 ```
 
 **转存有权访问的分享**：私下准备 JSON 文件 `share.json`，含 `url`、可选 `password`；不写入 Git 或日志。选择一个作品文件夹，先确认预览，再执行。
 
 ```sh
-strm-go share-list --share-file share.json --folder 0
-strm-go share-plan --share-file share.json --folder 123 --type tv --source tmdb --id 456 > share-plan.json
-strm-go receive --share-file share.json --plan share-plan.json --confirm > owned-plan.json
-strm-go sync --plan owned-plan.json --output /path/to/media --base http://127.0.0.1:8091
-strm-go refresh --url http://127.0.0.1:8096
+strm share-list --share-file share.json --folder 0
+strm share-plan --share-file share.json --folder 123 --type tv --source tmdb --id 456 > share-plan.json
+strm receive --share-file share.json --plan share-plan.json --confirm > owned-plan.json
+strm sync --plan owned-plan.json --output /path/to/media --base http://127.0.0.1:8091
+strm refresh --url http://127.0.0.1:8096
 ```
 
 预览包含作品、类别、文件与季集，`receive` 直接分类转存，保留云端原始文件名（本地 STRM 标准化）。同名同 SHA1 且大小一致的文件复用；同名不同内容拒绝，不自动覆盖或删除。转存后重新列目标目录并使用本账户的实际文件 ID/提取码生成可播放计划。批量写接口失败时不自动重复提交。`share-plan` 不可直接生成 STRM；必须先接收、验证。首次使用建议在一个小型测试目录验证。对 STRM 的文件名/路径变更与删除暂不自动追踪。
@@ -70,8 +70,8 @@ strm-go refresh --url http://127.0.0.1:8096
 ```sh
 go test ./...
 go vet ./...
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o bin/strm-go ./cmd/strm-go
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o bin/strm-go.exe ./cmd/strm-go
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o bin/strm ./cmd/strm
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o bin/strm.exe ./cmd/strm
 ```
 
 GitHub Actions 工作流提供 Linux amd64/arm64、Windows amd64、macOS arm64 构建和包含同一份 Skill 的下载包；在 GitHub 上运行后才产生 Actions artifact，不自动发布 Release。

@@ -25,16 +25,16 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-            executable: strm-go
+            executable: strm
           - goos: linux
             goarch: arm64
-            executable: strm-go
+            executable: strm
           - goos: windows
             goarch: amd64
-            executable: strm-go.exe
+            executable: strm.exe
           - goos: darwin
             goarch: arm64
-            executable: strm-go
+            executable: strm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -48,7 +48,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p dist
-          go build -trimpath -ldflags='-s -w' -o dist/${{ matrix.executable }} ./cmd/strm-go
+          go build -trimpath -ldflags='-s -w' -o dist/${{ matrix.executable }} ./cmd/strm
           cp -r skills dist/
           cp README.md .env.example dist/
       - uses: actions/upload-artifact@v4
