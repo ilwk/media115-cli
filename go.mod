@@ -1,3 +1,3 @@
-module media115-cli
+module github.com/ilwk/strm-go
 
 go 1.25

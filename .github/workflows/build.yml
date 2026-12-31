@@ -25,16 +25,16 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-            executable: media115
+            executable: strm-go
           - goos: linux
             goarch: arm64
-            executable: media115
+            executable: strm-go
           - goos: windows
             goarch: amd64
-            executable: media115.exe
+            executable: strm-go.exe
           - goos: darwin
             goarch: arm64
-            executable: media115
+            executable: strm-go
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -48,10 +48,10 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p dist
-          go build -trimpath -ldflags='-s -w' -o dist/${{ matrix.executable }} ./cmd/media115
+          go build -trimpath -ldflags='-s -w' -o dist/${{ matrix.executable }} ./cmd/strm-go
           cp -r skills dist/
           cp README.md .env.example dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: media115-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: strm-go-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/

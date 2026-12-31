@@ -52,7 +52,7 @@ type shareResponse struct {
 func (p *Open115) shareCall(ctx context.Context, method, path string, v url.Values) (shareResponse, error) {
 	var out shareResponse
 	if p.ShareCookie == "" {
-		return out, errors.New("MEDIA115_COOKIE is required for the 115 share adapter")
+		return out, errors.New("STRM_GO_115_COOKIE is required for the 115 share adapter")
 	}
 	if e := p.wait(ctx); e != nil {
 		return out, e
@@ -71,7 +71,7 @@ func (p *Open115) shareCall(ctx context.Context, method, path string, v url.Valu
 	r.Header.Set("Cookie", p.ShareCookie)
 	r.Header.Set("Referer", "https://115.com/")
 	r.Header.Set("Accept", "application/json")
-	r.Header.Set("User-Agent", "media115/0.1")
+	r.Header.Set("User-Agent", "strm-go/0.1")
 	if method == http.MethodPost {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}

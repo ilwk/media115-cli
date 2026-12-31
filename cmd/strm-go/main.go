@@ -7,11 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"media115-cli/internal/drive"
-	"media115-cli/internal/library"
-	"media115-cli/internal/metadata"
-	"media115-cli/internal/search"
-	"media115-cli/internal/tmdb"
+	"github.com/ilwk/strm-go/internal/drive"
+	"github.com/ilwk/strm-go/internal/library"
+	"github.com/ilwk/strm-go/internal/metadata"
+	"github.com/ilwk/strm-go/internal/search"
+	"github.com/ilwk/strm-go/internal/tmdb"
 	"net/http"
 	"os"
 	"strconv"
@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const usage = `media115 <command>
+const usage = `strm-go <command>
   search --query NAME --source pansou --provider 115          query configured authorized index
   identify --query NAME                       search TMDB
   list --folder ID                            list authorized 115 directory
@@ -31,9 +31,9 @@ const usage = `media115 <command>
   sync --plan FILE --output DIR --base URL    create STRM and NFO from plan
   serve --listen 127.0.0.1:8091               authenticated playback redirect
   refresh --url URL                           request Emby/Jellyfin library refresh
-Environment: MEDIA115_TOKEN, MEDIA115_COOKIE, TMDB_TOKEN, MEDIA115_PLAY_SECRET, MEDIA_SERVER_TOKEN
+Environment: STRM_GO_115_TOKEN, STRM_GO_115_COOKIE, TMDB_TOKEN, STRM_GO_PLAY_SECRET, MEDIA_SERVER_TOKEN
 PANSOU_URL, PANSOU_TOKEN
-Category roots: MEDIA115_ROOT_MOVIES, MEDIA115_ROOT_TV, MEDIA115_ROOT_ANIME
+Category roots: STRM_GO_115_ROOT_MOVIES, STRM_GO_115_ROOT_TV, STRM_GO_115_ROOT_ANIME
 `
 
 func output(w io.Writer, v any) error {
@@ -52,12 +52,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 	f := flags(args[0])
-	p115 := drive.New115(os.Getenv("MEDIA115_TOKEN"))
-	p115.ShareCookie = os.Getenv("MEDIA115_COOKIE")
+	p115 := drive.New115(os.Getenv("STRM_GO_115_TOKEN"))
+	p115.ShareCookie = os.Getenv("STRM_GO_115_COOKIE")
 	drives := map[string]drive.Provider{"115": p115}
 	metas := map[string]metadata.Provider{"tmdb": tmdb.New(os.Getenv("TMDB_TOKEN"))}
 	searches := map[string]search.Provider{"pansou": search.NewPanSou(os.Getenv("PANSOU_URL"), os.Getenv("PANSOU_TOKEN"))}
-	secret := os.Getenv("MEDIA115_PLAY_SECRET")
+	secret := os.Getenv("STRM_GO_PLAY_SECRET")
 	switch args[0] {
 	case "search":
 		q := f.String("query", "", "keyword")
@@ -229,7 +229,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if !ok {
 			return errors.New("drive has no share capability")
 		}
-		root := os.Getenv("MEDIA" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
+		root := os.Getenv("STRM_GO_" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
 		result, e := library.Receive(ctx, d, sp, ref, p, root)
 		if e != nil {
 			return e
@@ -256,7 +256,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if !ok {
 			return errors.New("unknown plan drive provider; regenerate plan")
 		}
-		root := os.Getenv("MEDIA" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
+		root := os.Getenv("STRM_GO_" + strings.ToUpper(p.Drive) + "_ROOT_" + strings.ToUpper(p.Category))
 		if e = library.Apply(ctx, d, p, root); e != nil {
 			return e
 		}
@@ -305,7 +305,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return e
 		}
 		if len(secret) < 32 || p115.Token == "" {
-			return errors.New("MEDIA115_TOKEN and MEDIA115_PLAY_SECRET (32+ characters) required")
+			return errors.New("STRM_GO_115_TOKEN and STRM_GO_PLAY_SECRET (32+ characters) required")
 		}
 		s := &http.Server{Addr: *listen, Handler: library.Handler(drives, secret), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 		return s.ListenAndServe()

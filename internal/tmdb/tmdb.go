@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"media115-cli/internal/metadata"
+	"github.com/ilwk/strm-go/internal/metadata"
 	"net/http"
 	"net/url"
 	"regexp"

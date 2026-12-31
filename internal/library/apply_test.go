@@ -3,8 +3,8 @@ package library
 import (
 	"context"
 	"fmt"
-	"media115-cli/internal/drive"
-	"media115-cli/internal/metadata"
+	"github.com/ilwk/strm-go/internal/drive"
+	"github.com/ilwk/strm-go/internal/metadata"
 	"testing"
 )
 

@@ -39,7 +39,7 @@ type response struct {
 func (p *Open115) call(ctx context.Context, method, path string, form url.Values, ua string) (response, error) {
 	var ret response
 	if p.Token == "" {
-		return ret, errors.New("MEDIA115_TOKEN is required")
+		return ret, errors.New("STRM_GO_115_TOKEN is required")
 	}
 	// Serialize starts to two requests/second; do not retry writes automatically.
 	if e := p.wait(ctx); e != nil {

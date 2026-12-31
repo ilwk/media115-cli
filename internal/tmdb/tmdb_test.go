@@ -2,7 +2,7 @@ package tmdb
 
 import (
 	"context"
-	"media115-cli/internal/metadata"
+	"github.com/ilwk/strm-go/internal/metadata"
 	"net/http"
 	"net/http/httptest"
 	"testing"

@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"media115-cli/internal/drive"
-	"media115-cli/internal/metadata"
+	"github.com/ilwk/strm-go/internal/drive"
+	"github.com/ilwk/strm-go/internal/metadata"
 	"net/http"
 	"net/url"
 	"os"
@@ -164,7 +164,7 @@ func signature(secret, provider, id string) string {
 }
 func PlaybackURL(base, secret, provider, id string) (string, error) {
 	if len(secret) < 32 {
-		return "", errors.New("MEDIA115_PLAY_SECRET must have at least 32 characters")
+		return "", errors.New("STRM_GO_PLAY_SECRET must have at least 32 characters")
 	}
 	u, e := url.Parse(base)
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {

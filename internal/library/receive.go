@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"media115-cli/internal/drive"
+	"github.com/ilwk/strm-go/internal/drive"
 	"path/filepath"
 	"regexp"
 	"sort"
